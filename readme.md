@@ -1,4 +1,4 @@
-GritShield is an **async-first, security-hardened** web framework for Rust that eliminates the majority of OWASP Top 10 vulnerabilities by design.
+GritShield is an **async-first, security-hardened** web framework for Rust that mitigates the majority of OWASP Top 10 vulnerabilities by design.
 
 ---
 
