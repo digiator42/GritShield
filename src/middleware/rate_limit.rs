@@ -15,12 +15,6 @@ impl Middleware for RateLimitMiddleware {
         // SECURELY resolve the true user identity string
         let client_ip = ctx.resolve_client_ip();
 
-        // logging to see who is making requests
-        println!(
-            "[GRITSHIELD RATE-LIMIT] Evaluating limits for bucket identifier: {}",
-            client_ip
-        );
-
         if self.limiter.is_allowed(client_ip) {
             // Pass execution forward down the routing chain
             MiddlewareResult::Next(None)

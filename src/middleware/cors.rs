@@ -25,7 +25,7 @@ impl Middleware for CorsMiddleware {
         let inbound_origin = ctx
             .req
             .headers
-            .get("Origin")
+            .get("origin")
             .and_then(|vals| vals.first().cloned())
             .unwrap_or_default();
 

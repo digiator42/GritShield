@@ -452,7 +452,7 @@ impl RequestContext {
             }
         }
 
-        warn!(
+        trace!(
             "[RBAC TREE] ✗ No inheritance path from '{}' to '{}'",
             current_role, target_role
         );
