@@ -12,15 +12,7 @@ use crate::model::{validate_definition, FormDef};
 use crate::store;
 use crate::validate::validate_step;
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Request lifecycle showcase
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Middleware run for every request.
-/// - `on_request`: the `/api` mutating endpoints only accept JSON, otherwise
-///   the request short-circuits here (415) before any handler runs.
-/// - `on_response`: runs for every response (including rejections and 404s)
-///   and stamps a header, demonstrating the unified response funnel.
+/// Rejects non-JSON mutations to `/api/*` with 415 and stamps every response.
 pub struct ApiGuard;
 
 #[async_trait]
@@ -48,9 +40,7 @@ impl Middleware for ApiGuard {
     }
 }
 
-/// After-hook: observable after every completed request. Tallies global
-/// request counts and bumps a form's response counter exactly when a step
-/// submission finished with a 200.
+/// Counts requests and records successful step submissions per form.
 pub struct StatsHook;
 
 #[async_trait]
@@ -69,10 +59,7 @@ impl AfterRequestHook for StatsHook {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Pages (rendered through the shared root::layout::main_layout by render!)
-// ─────────────────────────────────────────────────────────────────────────────
-
+#[get("/")]
 pub async fn home(ctx: RequestContext) -> Response {
     let forms = store::list_forms();
     render!(ctx, "FormForge", html! {
@@ -99,6 +86,7 @@ pub async fn home(ctx: RequestContext) -> Response {
     })
 }
 
+#[get("/new")]
 pub async fn builder_page(ctx: RequestContext) -> Response {
     render!(ctx, "FormForge · Builder", html! {
         h1 { "Build a multi-step form" }
@@ -121,6 +109,7 @@ pub async fn builder_page(ctx: RequestContext) -> Response {
     })
 }
 
+#[get("/f/:slug")]
 pub async fn form_page(ctx: RequestContext) -> Response {
     render!(ctx, "FormForge", html! {
         h1 id="ftitle" { "Loading…" }
@@ -133,6 +122,7 @@ pub async fn form_page(ctx: RequestContext) -> Response {
     })
 }
 
+#[get("/stats")]
 pub async fn stats_page(ctx: RequestContext) -> Response {
     let (total_requests, total_completed, top) = {
         let shared = store::store();
@@ -164,9 +154,8 @@ pub async fn stats_page(ctx: RequestContext) -> Response {
     })
 }
 
-/// Flips the `theme` cookie between light and night, then redirects back to
-/// the page the toggle was clicked from (falls back to `/`). Purely
-/// server-side — night mode needs no JavaScript.
+/// Flips the `theme` cookie and redirects back to the referring same-origin page.
+#[get("/theme/toggle")]
 pub async fn theme_toggle(ctx: RequestContext) -> Response {
     let next = if ctx.get_cookie("theme").as_deref() == Some("night") {
         "light"
@@ -182,10 +171,7 @@ pub async fn theme_toggle(ctx: RequestContext) -> Response {
     Response::redirect(HttpStatus::Found.code(), &back).with_cookie(cookie)
 }
 
-/// Returns the path of a same-origin referer so the toggle lands back on the
-/// page it was clicked from. Absolute URLs are only honored when they belong
-/// to this server (prevents open redirects); absolute cross-origin and
-/// protocol-relative URLs are rejected.
+/// Extracts a same-origin redirect path, rejecting cross-origin URLs.
 fn same_origin_path(referer: &str, host: &str) -> Option<String> {
     if referer.starts_with('/') {
         return (!referer.starts_with("//")).then(|| referer.to_string());
@@ -202,10 +188,7 @@ fn same_origin_path(referer: &str, host: &str) -> Option<String> {
     None
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// JSON API
-// ─────────────────────────────────────────────────────────────────────────────
-
+#[get("/api/forms")]
 pub async fn api_list_forms(ctx: RequestContext) -> Response {
     let _ = ctx;
     let list: Vec<Value> = store::list_forms()
@@ -223,6 +206,7 @@ pub async fn api_list_forms(ctx: RequestContext) -> Response {
     Response::json(HttpStatus::Ok, &list)
 }
 
+#[get("/api/forms/:slug")]
 pub async fn api_get_form(ctx: RequestContext) -> Response {
     let slug = ctx.param("slug").unwrap_or("").to_string();
     match store::get_form(&slug) {
@@ -231,6 +215,7 @@ pub async fn api_get_form(ctx: RequestContext) -> Response {
     }
 }
 
+#[post("/api/forms")]
 pub async fn api_create_form(ctx: RequestContext) -> Response {
     let Some(body) = ctx.json_body().await else {
         return Response::json_bad_request(&json!({ "error": "Invalid JSON body" }));
@@ -254,6 +239,7 @@ struct StepSubmit {
     values: Map<String, Value>,
 }
 
+#[post("/api/answers/:slug")]
 pub async fn api_submit_step(ctx: RequestContext) -> Response {
     let slug = ctx.param("slug").unwrap_or("").to_string();
     let Some(def) = store::get_form(&slug) else {
@@ -278,10 +264,6 @@ pub async fn api_submit_step(ctx: RequestContext) -> Response {
         Response::json_validation_error(errors)
     }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Frontend scripts (fragments — the page chrome lives in root::layout)
-// ─────────────────────────────────────────────────────────────────────────────
 
 const BUILDER_JS: &str = r#"
 function fieldRow(){

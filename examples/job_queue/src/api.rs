@@ -1,5 +1,3 @@
-//! The HTTP surface: place an order, watch the background work happen.
-
 use crate::activity;
 use crate::events::OrderPlaced;
 use crate::jobs::{AlwaysFailsJob, FlakyChargeJob, SendInvoiceJob};

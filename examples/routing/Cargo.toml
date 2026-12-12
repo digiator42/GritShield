@@ -11,6 +11,5 @@ tokio = { version = "1.0", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 async-trait = "0.1"
-# Needed only because `#[gritshield::catch]` expands to a `#[ctor]` registration,
-# and the `ctor` attribute resolves against the consuming crate.
+# #[catch] expands to a #[ctor] hook resolved against this crate.
 ctor = "1.0"

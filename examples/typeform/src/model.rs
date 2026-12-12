@@ -10,9 +10,7 @@ pub enum FieldKind {
     Select,
 }
 
-/// A dynamic rule: this field's constraints apply only when
-/// `answers[field] == equals`. e.g. "company size is required only if
-/// sector equals 'enterprise'".
+/// Field constraints apply only when `answers[field] == equals`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Condition {
     pub field: String,
@@ -54,7 +52,7 @@ impl FormDef {
     }
 }
 
-/// Coarse structural validation of a submitted form definition.
+/// Validates a form definition's structure.
 pub fn validate_definition(def: &FormDef) -> Result<(), String> {
     if def.slug.is_empty() {
         return Err("slug is required".into());

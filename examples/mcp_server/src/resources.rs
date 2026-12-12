@@ -1,15 +1,5 @@
-//! Resources — read-only context an agent can pull in.
-//!
-//! The distinction from a tool matters for model behaviour: a tool is an
-//! *action* the model chooses to take, a resource is *context* it reads. If you
-//! are exposing data, prefer a resource; if you are changing state, use a tool.
-
 use gritshield::mcp_resource;
 use gritshield::routing::engine::RequestContext;
-
-// ---------------------------------------------------------------------------
-// A resource that takes the request context
-// ---------------------------------------------------------------------------
 
 #[mcp_resource(
     uri = "gritshield://incidents/recent",
@@ -26,10 +16,6 @@ pub async fn recent_incidents(_ctx: &RequestContext) -> Result<String, String> {
     .to_string())
 }
 
-// ---------------------------------------------------------------------------
-// A resource with no context — a constant or environment-derived value
-// ---------------------------------------------------------------------------
-
 #[mcp_resource(
     uri = "gritshield://system/runbook",
     name = "incident_runbook",
@@ -45,14 +31,6 @@ pub async fn runbook() -> Result<String, String> {
             .to_string(),
     )
 }
-
-// ---------------------------------------------------------------------------
-// Taking the context by value also works
-// ---------------------------------------------------------------------------
-//
-// `#[mcp_resource]` accepts either `ctx: RequestContext` or
-// `ctx: &RequestContext` (or no context at all). Pick whichever your handler
-// finds natural; the macro emits only the matching call.
 
 #[mcp_resource(
     uri = "gritshield://system/whoami",

@@ -1,12 +1,7 @@
+use gritshield::http::response::HttpStatus;
 use gritshield::prelude::*;
-use gritshield::http::response::Response;
-use gritshield::routing::engine::{Router, RequestContext};
-use gritshield::http::HttpMethod;
 
-pub fn register_index_routes(router: &mut Router) {
-    router.add_route(HttpMethod::GET, "/", index_handler, None);
-}
-
+#[get("/")]
 async fn index_handler(_ctx: RequestContext) -> Response {
     let html = r#"<!DOCTYPE html>
 <html>
@@ -82,5 +77,5 @@ async fn index_handler(_ctx: RequestContext) -> Response {
     </script>
   </body>
 </html>"#;
-    Response::new(200, gritshield::security::xss::Sanitizer::trust(html))
+    Response::new(HttpStatus::Ok.code(), Sanitizer::trust(html))
 }

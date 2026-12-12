@@ -26,9 +26,7 @@ label{display:block;margin-top:.9rem;font-weight:600}
 footer{border-top:1px solid var(--line);margin-top:3rem;padding:1rem;text-align:center;transition:background-color .25s ease}
 "#;
 
-/// Shared page chrome. `render!` in every handler awaits this function, so it
-/// must be `async` and return `Markup`. Theme comes from the `theme` cookie,
-/// so no JavaScript is needed for night mode — the toggle is a plain link.
+/// Shared page chrome; night mode comes from the `theme` cookie.
 pub async fn main_layout(title: &str, content: Markup, ctx: &RequestContext) -> Markup {
     let night = ctx.get_cookie("theme").as_deref() == Some("night");
     let theme_attr = if night { "night" } else { "light" };

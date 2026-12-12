@@ -4,8 +4,7 @@ use serde_json::{Map, Value};
 
 use crate::model::{Condition, FieldDef, FieldKind, FormDef};
 
-/// Evaluate one step's answers against its fields, honoring every conditional
-/// rule. Returns a map of field name -> list of human messages.
+/// Returns validation errors per field for one step.
 pub fn validate_step(
     def: &FormDef,
     step_index: usize,
@@ -34,8 +33,7 @@ fn push(errors: &mut HashMap<String, Vec<String>>, field: &str, msg: impl Into<S
     errors.entry(field.to_string()).or_default().push(msg.into());
 }
 
-/// A conditional rule: `condition_met(field.condition, answers) == false`
-/// means the field is neither required nor type-checked.
+/// True when a condition's field matches its expected value.
 pub fn condition_met(cond: &Condition, answers: &Map<String, Value>) -> bool {
     matches!(as_string(answers, &cond.field), Some(v) if v == cond.equals)
 }
@@ -57,7 +55,6 @@ fn validate_field(
     let value = as_string(answers, &field.name);
     let filled = value.as_deref().map(|v| !v.trim().is_empty()).unwrap_or(false);
 
-    // The showcase rule: "Field B required only if Field A equals 'Yes'".
     if !is_required(field, answers) && !filled {
         return;
     }
@@ -85,7 +82,7 @@ fn validate_field(
         }
         FieldKind::Select => {
             if !field.options.is_empty() && !field.options.iter().any(|o| o == value) {
-                push(errors, &field.name, "Must be one of: {options}.");
+                push(errors, &field.name, format!("Must be one of: {}.", field.options.join(", ")));
             }
         }
     }
