@@ -198,10 +198,11 @@ pub trait GritRepository {
     }
 
     fn get_column(name: &str) -> Result<Self::Column, sea_orm::DbErr> {
-        Err(sea_orm::DbErr::Custom(format!(
-            "Column '{}' not found",
-            name
-        )))
+        use sea_orm::{Iden, Iterable};
+
+        <Self::Column as Iterable>::iter()
+            .find(|col| col.to_string() == name)
+            .ok_or_else(|| sea_orm::DbErr::Custom(format!("Column '{}' not found", name)))
     }
 
     async fn find_all_paginated(

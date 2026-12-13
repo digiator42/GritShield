@@ -91,6 +91,151 @@ pub fn generate_builders(
         })
         .collect();
 
+    let filtering_methods = quote! {
+        pub fn filter(mut self, condition: ::gritshield::deps::sea_orm::Condition) -> Self {
+            use ::gritshield::deps::sea_orm::QueryFilter;
+            self.query = self.query.filter(condition);
+            self
+        }
+
+        pub fn where_eq<C, V>(mut self, col: C, val: V) -> Self
+        where
+            C: ::gritshield::deps::sea_orm::ColumnTrait,
+            V: Into<::gritshield::deps::sea_orm::Value>,
+        {
+            use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
+            self.query = self.query.filter(col.eq(val));
+            self
+        }
+
+        pub fn where_ne<C, V>(mut self, col: C, val: V) -> Self
+        where
+            C: ::gritshield::deps::sea_orm::ColumnTrait,
+            V: Into<::gritshield::deps::sea_orm::Value>,
+        {
+            use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
+            self.query = self.query.filter(col.ne(val));
+            self
+        }
+
+        pub fn where_gt<C, V>(mut self, col: C, val: V) -> Self
+        where
+            C: ::gritshield::deps::sea_orm::ColumnTrait,
+            V: Into<::gritshield::deps::sea_orm::Value>,
+        {
+            use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
+            self.query = self.query.filter(col.gt(val));
+            self
+        }
+
+        pub fn where_ge<C, V>(mut self, col: C, val: V) -> Self
+        where
+            C: ::gritshield::deps::sea_orm::ColumnTrait,
+            V: Into<::gritshield::deps::sea_orm::Value>,
+        {
+            use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
+            self.query = self.query.filter(col.gte(val));
+            self
+        }
+
+        pub fn where_lt<C, V>(mut self, col: C, val: V) -> Self
+        where
+            C: ::gritshield::deps::sea_orm::ColumnTrait,
+            V: Into<::gritshield::deps::sea_orm::Value>,
+        {
+            use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
+            self.query = self.query.filter(col.lt(val));
+            self
+        }
+
+        pub fn where_le<C, V>(mut self, col: C, val: V) -> Self
+        where
+            C: ::gritshield::deps::sea_orm::ColumnTrait,
+            V: Into<::gritshield::deps::sea_orm::Value>,
+        {
+            use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
+            self.query = self.query.filter(col.lte(val));
+            self
+        }
+
+        pub fn where_in<C, I, V>(mut self, col: C, values: I) -> Self
+        where
+            C: ::gritshield::deps::sea_orm::ColumnTrait,
+            I: IntoIterator<Item = V>,
+            V: Into<::gritshield::deps::sea_orm::Value>,
+        {
+            use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
+            self.query = self.query.filter(col.is_in(values));
+            self
+        }
+
+        pub fn where_not_in<C, I, V>(mut self, col: C, values: I) -> Self
+        where
+            C: ::gritshield::deps::sea_orm::ColumnTrait,
+            I: IntoIterator<Item = V>,
+            V: Into<::gritshield::deps::sea_orm::Value>,
+        {
+            use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
+            self.query = self.query.filter(col.is_not_in(values));
+            self
+        }
+
+        pub fn where_between<C, V>(mut self, col: C, low: V, high: V) -> Self
+        where
+            C: ::gritshield::deps::sea_orm::ColumnTrait,
+            V: Into<::gritshield::deps::sea_orm::Value>,
+        {
+            use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
+            self.query = self.query.filter(col.between(low, high));
+            self
+        }
+
+        pub fn where_null<C>(mut self, col: C) -> Self
+        where
+            C: ::gritshield::deps::sea_orm::ColumnTrait,
+        {
+            use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
+            self.query = self.query.filter(col.is_null());
+            self
+        }
+
+        pub fn where_not_null<C>(mut self, col: C) -> Self
+        where
+            C: ::gritshield::deps::sea_orm::ColumnTrait,
+        {
+            use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
+            self.query = self.query.filter(col.is_not_null());
+            self
+        }
+
+        pub fn where_like<C>(mut self, col: C, pattern: impl Into<::std::string::String>) -> Self
+        where
+            C: ::gritshield::deps::sea_orm::ColumnTrait,
+        {
+            use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
+            self.query = self.query.filter(col.like(pattern.into()));
+            self
+        }
+
+        pub fn where_contains<C>(mut self, col: C, value: impl AsRef<str>) -> Self
+        where
+            C: ::gritshield::deps::sea_orm::ColumnTrait,
+        {
+            use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
+            self.query = self.query.filter(col.like(::std::format!("%{}%", value.as_ref())));
+            self
+        }
+
+        pub fn where_starts_with<C>(mut self, col: C, value: impl AsRef<str>) -> Self
+        where
+            C: ::gritshield::deps::sea_orm::ColumnTrait,
+        {
+            use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
+            self.query = self.query.filter(col.like(::std::format!("{}%", value.as_ref())));
+            self
+        }
+    };
+
     quote! {
         #[derive(::std::clone::Clone, ::std::fmt::Debug, ::serde::Deserialize)]
         pub struct #extended_ident {
@@ -349,21 +494,7 @@ pub fn generate_builders(
             }
 
             // --- Query Filtering Enhancements ---
-            pub fn filter(mut self, condition: ::gritshield::deps::sea_orm::Condition) -> Self {
-                use ::gritshield::deps::sea_orm::QueryFilter;
-                self.query = self.query.filter(condition);
-                self
-            }
-
-            pub fn where_eq<C, V>(mut self, col: C, val: V) -> Self
-            where
-                C: ::gritshield::deps::sea_orm::ColumnTrait,
-                V: Into<::gritshield::deps::sea_orm::Value>,
-            {
-                use ::gritshield::deps::sea_orm::{ColumnTrait, QueryFilter};
-                self.query = self.query.filter(col.eq(val));
-                self
-            }
+            #filtering_methods
 
             pub fn limit(mut self, limit: u64) -> Self {
                 use ::gritshield::deps::sea_orm::QuerySelect;
@@ -458,7 +589,12 @@ pub fn generate_builders(
                         if let ::std::option::Option::Some((_, opt_related)) = pairs.into_iter().next() { rec.#has_one_fields = opt_related; }
                     }
                 )*
-
+                #(
+                    if self.#belongs_to_idents {
+                        let pairs = self.query.clone().find_also_related(<#relation_belongs_variants>::default()).all(self.db).await?;
+                        if let ::std::option::Option::Some((_, opt_related)) = pairs.into_iter().next() { rec.#belongs_to_fields = opt_related; }
+                    }
+                )*
                 #(
                     if let ::std::option::Option::Some(closure) = self.#nested_many_closure_fields {
                         if let ::std::option::Option::Some(children) = &rec.#has_many_fields {
@@ -507,6 +643,9 @@ pub fn generate_builders(
                     ::std::option::Option::None => ::std::result::Result::Err(::gritshield::deps::sea_orm::DbErr::RecordNotFound("Record not found".to_string())),
                 }
             }
+
+            // --- Query Filtering Enhancements ---
+            #filtering_methods
         }
 
         impl<'a> ::std::future::IntoFuture for #one_builder_name<'a> {

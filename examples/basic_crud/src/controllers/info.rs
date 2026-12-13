@@ -2,7 +2,10 @@ use chrono::{Duration, Utc};
 use gritshield::GritSanitizer;
 use gritshield::deps::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use gritshield::http::response::HttpStatus;
-use gritshield::{database::repository::GritRepository, prelude::*};
+use gritshield::{
+    database::{repository::GritRepository, PageRequest, Sort},
+    prelude::*,
+};
 use serde_json::Value;
 
 use crate::repositories::comment::CommentRepository;
@@ -104,6 +107,77 @@ impl ApiController {
                 "posts_by_query": posts_by_query,
                 "user_tree": user_tree,
                 "comments_with_all": comments_with_all,
+            }),
+        )
+    }
+
+    // ============================================================
+    // ROUTE: /info/orm-updates
+    // Sorting, pagination, new filters, and belongs_to on single-record queries
+    // ============================================================
+    #[get("/info/orm-updates")]
+    pub async fn test_orm_updates(ctx: RequestContext) -> Response {
+        let db = ctx.db.as_deref().unwrap().clone();
+        let user_repo = UserRepository { db: db.clone() };
+        let post_repo = PostRepository { db: db.clone() };
+        let comment_repo = CommentRepository { db: db.clone() };
+
+        let sorted = match user_repo
+            .find_all_sorted(vec![Sort::desc("created_at".into()), Sort::asc("email".into())])
+            .await
+        {
+            Ok(rows) => rows,
+            Err(e) => return Response::bad_request(format!("Sort failed: {}", e)),
+        };
+
+        let paged = match user_repo
+            .find_all_paginated(PageRequest::new(0, 5).with_sort(vec![Sort::asc("id".into())]))
+            .await
+        {
+            Ok(page) => json!({
+                "content": page.content,
+                "total_elements": page.total_elements,
+                "total_pages": page.total_pages,
+                "number": page.number,
+                "size": page.size,
+            }),
+            Err(e) => return Response::bad_request(format!("Pagination failed: {}", e)),
+        };
+
+        let filtered = match user_repo
+            .find()
+            .where_contains(user::Column::Email, "@example.com")
+            .where_gt(user::Column::Id, 3)
+            .fetch()
+            .await
+        {
+            Ok(rows) => rows,
+            Err(e) => return Response::bad_request(format!("Filter failed: {}", e)),
+        };
+
+        let ranged = match post_repo
+            .find_by_id_between(1, 10)
+            .where_in(post::Column::UserId, vec![1i32, 2, 3])
+            .fetch()
+            .await
+        {
+            Ok(rows) => rows,
+            Err(e) => return Response::bad_request(format!("Range filter failed: {}", e)),
+        };
+
+        let with_author = match comment_repo.find_one_by_id(1).with_user().await {
+            Ok(row) => row,
+            Err(e) => return Response::bad_request(format!("Relation load failed: {}", e)),
+        };
+
+        Response::json(
+            HttpStatus::Ok,
+            &json!({
+                "sorted": sorted,
+                "paged": paged,
+                "filtered": filtered,
+                "ranged": ranged,
+                "comment_with_author": with_author,
             }),
         )
     }

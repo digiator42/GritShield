@@ -108,6 +108,7 @@ pub fn expand_model(input: DeriveInput) -> Result<TokenStream> {
             ModelColumnType::Numeric => "i64",
             ModelColumnType::DateTime => "NaiveDateTime",
             ModelColumnType::Bool => "bool",
+            ModelColumnType::Uuid => "String",
             ModelColumnType::Unknown => "unknown",
         };
 

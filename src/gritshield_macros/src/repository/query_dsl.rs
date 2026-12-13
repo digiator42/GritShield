@@ -9,6 +9,7 @@ pub enum ModelColumnType {
     Numeric,
     DateTime,
     Bool,
+    Uuid,
     Unknown,
 }
 
@@ -43,6 +44,7 @@ pub fn type_to_column_type(ty: &syn::Type) -> (ModelColumnType, bool) {
             match type_str.as_str() {
                 "String" | "str" => return (ModelColumnType::String, false),
                 "bool" => return (ModelColumnType::Bool, false),
+                "Uuid" => return (ModelColumnType::Uuid, false),
                 "i8" | "i16" | "i32" | "i64" | "i128" | "isize"
                 | "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
                 | "f32" | "f64" | "Decimal" => return (ModelColumnType::Numeric, false),
