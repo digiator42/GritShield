@@ -8,7 +8,7 @@ license = "Apache-2.0"
 repository = "https://github.com/digiator42/gritshield"
 documentation = "https://docs.rs/gritshield"
 readme = "README.md"
-keywords = ["web", "framework", "orm", "micro", "async"]
+keywords = ["web", "framework", "orm", "security", "async"]
 categories = ["web-programming::http-server"]
 
 [features]
@@ -18,10 +18,6 @@ admin = ["swagger", "dep:pbkdf2", "dep:subtle"]
 swagger = []
 mcp = []
 validator = ["dep:validator"]
-# The shared view AST (`gritshield::ui`): build a UI in Rust on the server and
-# ship it to a browser that mounts it with fine-grained reactivity. Adds one
-# dependency and no browser code — the AST crate is pure data.
-ui = ["dep:velo_ast", "velo_ast/serde"]
 
 # Database driver features mapping to both SeaORM core and migration crates
 sqlite = ["sea-orm/sqlx-sqlite", "sea-orm-migration/sqlx-sqlite"]
@@ -79,7 +75,3 @@ rust_decimal = "1.39.0"
 urlencoding = "2.1"
 cron = "0.17.0"
 validator = { version = "0.18", optional = true }
-
-# Opt-in via the `ui` feature. Sourced from git rather than a sibling path:
-# Cargo resolves optional path dependencies even when the feature is off.
-velo_ast = { version = "0.1.0", git = "https://github.com/digiator42/Veloasm", package = "velo_ast", optional = true }
