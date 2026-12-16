@@ -484,10 +484,10 @@ async fn short_circuit_runs_only_the_filters_that_executed() {
 async fn first_matching_chain_wins() {
     let router = ok_route(Router::new(), "/api/secret")
         .route((
-            "/admin/dashboard",
+            "/secure/dashboard",
             HttpMethod::GET,
             move |_ctx: RequestContext| {
-                async move { Response::ok(Sanitizer::trust("admin")) }.boxed()
+                async move { Response::ok(Sanitizer::trust("secure")) }.boxed()
             },
         ))
         .add_security_chain(
@@ -500,8 +500,8 @@ async fn first_matching_chain_wins() {
         )
         .add_security_chain(
             SecurityFilterChain::builder()
-                .name("admin")
-                .matching("/admin/**")
+                .name("secure")
+                .matching("/secure/**")
                 .any_request(AccessRule::permit_all())
                 .build(),
         );
@@ -509,5 +509,5 @@ async fn first_matching_chain_wins() {
     let server = WsTestServer::start_with_router(router).await;
 
     assert_eq!(server.get("/api/secret").await.status, 401);
-    assert_eq!(server.get("/admin/dashboard").await.status, 200);
+    assert_eq!(server.get("/secure/dashboard").await.status, 200);
 }

@@ -3,7 +3,6 @@ use gritshield::http::request::{HttpMethod, Request};
 use gritshield::http::response::Response;
 use gritshield::routing::engine::{RequestContext, Router, RoutingResult};
 use gritshield::security::xss::Sanitizer;
-use gritshield::security::xss::UntrustedString;
 use std::collections::HashMap;
 
 // Define a Mock Handler for a route

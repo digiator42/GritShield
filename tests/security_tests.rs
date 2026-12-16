@@ -1,4 +1,4 @@
-use gritshield::security::{jwt::JwtHandler, xss::{SafeHtml, Sanitizer, UntrustedString}};
+use gritshield::security::{jwt::JwtHandler, xss::{Sanitizer, UntrustedString}};
 use regex::Regex;
 use std::{
     io::{Read, Write},

@@ -1,10 +1,6 @@
-use gritshield::http::request::{HttpMethod, Request};
-use gritshield::routing::engine::RequestContext;
 use gritshield::security::cookies::CookieJar;
-use gritshield::security::session::{Session, SessionStore};
+use gritshield::security::session::SessionStore;
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::Duration;
 
 // ==============================================================================
 // TEST 1: COOKIE PARSING AND JAR MANAGEMENT

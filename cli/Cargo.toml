@@ -6,7 +6,7 @@ authors = ["Ahmed Hassan"]
 description = "Command line interface tool for scaffolding secure web engines under the GritShield framework."
 license = "Apache-2.0"
 repository = "https://github.com/digiator42/gritshield"
-readme = "README.md"
+readme = "readme.md"
 keywords = ["cli", "scaffold", "generator", "gritshield", "web"]
 categories = ["development-tools::cargo-plugins", "command-line-utilities"]
 
