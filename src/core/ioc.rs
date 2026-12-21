@@ -4,6 +4,7 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use std::fmt::Write;
+use std::sync::OnceLock;
 
 pub trait Injectable: Sized + 'static {
     /// Automatically resolves dependencies from the provided container context and builds the instance
@@ -21,8 +22,37 @@ pub trait HasComponent<T> {
     fn get_component(&self) -> std::sync::Arc<T>;
 }
 
+static WIRE_CONTAINER: OnceLock<Arc<dyn Any + Send + Sync>> = OnceLock::new();
+
+/// Registers the compile-time WireContainer globally so GritWire route
+/// closures can retrieve it. Call once in main() before Router::new().
+pub fn set_wire_container<C: StrictContainer>(container: Arc<C>) {
+    WIRE_CONTAINER
+        .set(container)
+        .expect("WireContainer already set — call set_global() exactly once in main()");
+}
+
+/// Retrieves the globally registered WireContainer, downcast to the
+/// expected concrete type. Returns None if not set or the wrong type.
+pub fn get_wire_container<C: StrictContainer>() -> Option<Arc<C>> {
+    WIRE_CONTAINER
+        .get()
+        .and_then(|any_arc| any_arc.clone().downcast::<C>().ok())
+}
+
 /// A marker trait for strict compile-time App Containers
 pub trait StrictContainer: Sized + Send + Sync + 'static {}
+
+impl<C: StrictContainer> StrictContainer for Arc<C> {}
+
+impl<C, T> HasComponent<T> for Arc<C>
+where
+    C: HasComponent<T>,
+{
+    fn get_component(&self) -> Arc<T> {
+        (**self).get_component()
+    }
+}
 
 pub struct GritContainer {
     dependencies: RwLock<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,

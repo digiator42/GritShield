@@ -246,7 +246,6 @@ pub fn expand_wire_container(input: DeriveInput) -> TokenStream {
             for field in fields.named {
                 let field_name = field.ident.unwrap();
                 let field_type = field.ty;
-
                 let (_is_arc, inner_type) = unwrap_arc_type(&field_type);
 
                 trait_impls.push(quote! {
@@ -263,6 +262,23 @@ pub fn expand_wire_container(input: DeriveInput) -> TokenStream {
     let expanded = quote! {
         impl ::gritshield::core::ioc::StrictContainer for #name {}
         #(#trait_impls)*
+
+        impl #name {
+            /// Registers this container as the application's global one.
+            /// Call once in main() before Router::new().
+            pub fn set_global(self: std::sync::Arc<Self>) {
+                ::gritshield::core::ioc::set_wire_container(self);
+            }
+
+            /// Fetches the globally registered container. Panics with a clear
+            /// message if set_global() was never called.
+            pub fn get_global() -> std::sync::Arc<Self> {
+                ::gritshield::core::ioc::get_wire_container::<Self>().expect(
+                    "Global WireContainer not set. Call <YourContainer>::set_global(Arc::new(container)) \
+                     in main() before Router::new()."
+                )
+            }
+        }
     };
 
     TokenStream::from(expanded)

@@ -2,10 +2,35 @@ use crate::core_parser::unwrap_arc_type;
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
-use syn::{
-    Ident, ImplItem, ItemFn, ItemImpl, LitStr, Meta, Result, Token,
-    Type,
-};
+use syn::{Ident, ImplItem, ItemFn, ItemImpl, LitStr, Meta, Result, Token, Type};
+
+pub struct ControllerArgs {
+    pub base_path: LitStr,
+    pub container: Option<Type>,
+}
+
+impl Parse for ControllerArgs {
+    fn parse(input: ParseStream) -> Result<Self> {
+        let base_path: LitStr = input.parse()?;
+        let mut container = None;
+
+        while input.peek(Token![,]) {
+            input.parse::<Token![,]>()?;
+            let key: Ident = input.parse()?;
+            if key == "container" {
+                input.parse::<Token![=]>()?;
+                container = Some(input.parse::<Type>()?);
+            } else {
+                return Err(syn::Error::new_spanned(
+                    key,
+                    "unknown #[controller] argument; expected `container = Type`",
+                ));
+            }
+        }
+
+        Ok(ControllerArgs { base_path, container })
+    }
+}
 
 pub struct RouteArgs {
     pub path: LitStr,
@@ -21,9 +46,7 @@ impl Parse for RouteArgs {
 
         while input.peek(Token![,]) {
             input.parse::<Token![,]>()?;
-
             let key: Ident = input.parse()?;
-
             if key == "role" || key == "required_role" {
                 input.parse::<Token![=]>()?;
                 required_role = Some(input.parse::<LitStr>()?);
@@ -33,11 +56,7 @@ impl Parse for RouteArgs {
             }
         }
 
-        Ok(RouteArgs {
-            path,
-            required_role,
-            body,
-        })
+        Ok(RouteArgs { path, required_role, body })
     }
 }
 
@@ -54,7 +73,6 @@ pub fn expand_http_method(
         Some(lit) => quote! { Some(#lit) },
         None => quote! { None },
     };
-
     let body_schema = match args.body {
         Some(schema_path) => {
             let schema_name = schema_path
@@ -71,7 +89,6 @@ pub fn expand_http_method(
     let vis = &input_fn.vis;
     let wrapper_name = Ident::new(&format!("{}_wrapper", fn_name), fn_name.span());
     let http_method_ident = Ident::new(method_name, fn_name.span());
-
     let is_async = input_fn.sig.asyncness.is_some();
 
     // ─── CAPABILITY ATTRIBUTES ───
@@ -99,7 +116,6 @@ pub fn expand_http_method(
                 detected_capabilities.push(cap_ident.clone());
                 cap_names_raw.push(cap_ident.to_string());
 
-                // No extern crate declaration here – will be declared once in the wrapper
                 static_compile_fences.push(quote! {
                     const _: () = {
                         const fn verify_capability<T: ::gritshield::security::rbac::GritSecurityCheck>() {}
@@ -139,7 +155,6 @@ pub fn expand_http_method(
     let mut invocation_args = vec![];
     let mut dependency_inner_types: Vec<Type> = vec![];
 
-    // Check if the first parameter is RequestContext
     let first_arg_is_ctx = input_fn
         .sig
         .inputs
@@ -156,7 +171,6 @@ pub fn expand_http_method(
         })
         .unwrap_or(false);
 
-    // Inject ctx as the first argument if the handler expects it
     if first_arg_is_ctx {
         invocation_args.push(quote! { ctx });
     }
@@ -164,13 +178,12 @@ pub fn expand_http_method(
     // ─── PROCESS REMAINING ARGUMENTS ───
     for (i, arg) in input_fn.sig.inputs.iter().enumerate() {
         if i == 0 && first_arg_is_ctx {
-            continue; // Skip ctx, already handled
+            continue;
         }
         if let syn::FnArg::Typed(pat_type) = arg {
             if let syn::Pat::Ident(pat_ident) = &*pat_type.pat {
                 let arg_name = &pat_ident.ident;
                 let arg_type = &pat_type.ty;
-
                 let (_is_arc, inner_type) = unwrap_arc_type(&arg_type);
 
                 dependency_resolutions.push(quote! {
@@ -203,13 +216,9 @@ pub fn expand_http_method(
 
     // ─── GENERATE HANDLER CALL ───
     let handler_call = if is_async {
-        quote! {
-            #fn_name(#(#invocation_args),*).await.into_response()
-        }
+        quote! { #fn_name(#(#invocation_args),*).await.into_response() }
     } else {
-        quote! {
-            #fn_name(#(#invocation_args),*).into_response()
-        }
+        quote! { #fn_name(#(#invocation_args),*).into_response() }
     };
 
     // ─── CAPABILITY CHECKS ───
@@ -256,10 +265,21 @@ pub fn expand_http_method(
     })
 }
 
-/// Consolidated engine driving both controller routing paradigms
+/// Consolidated engine driving both controller routing paradigms.
+///
+/// Paradigm A (runtime DI):
+///   `#[controller("/api")]`
+///   controller resolved via `CONTEXT.resolve::<Self>()`.
+///
+/// Paradigm B (compile-time DI):
+///   `#[controller("/api", container = AppContainer)]`
+///   controller resolved via `Self::wire(&AppContainer::get_global())`.
+///   A missing `HasComponent<T>` bound on `AppContainer` is a hard compiler error.
 pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenStream> {
-    let base_path_lit: LitStr = syn::parse2(attr)?;
-    let base_path = base_path_lit.value();
+    let args: ControllerArgs = syn::parse2(attr)?;
+    let base_path = args.base_path.value();
+    let container_ty = args.container; // Option<Type>
+    let is_paradigm_b = container_ty.is_some();
 
     let mut input_impl: ItemImpl = syn::parse2(item)?;
     let self_ty = &input_impl.self_ty;
@@ -295,7 +315,6 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
                         detected_capabilities.push(cap_ident.clone());
                         cap_names_raw.push(cap_ident.to_string());
 
-                        // Use crate:: for compile-time verification (traits are in developer's crate)
                         static_compile_fences.push(quote! {
                             const _: () = {
                                 const fn verify_capability<T: ::gritshield::security::rbac::GritSecurityCheck>() {}
@@ -303,7 +322,6 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
                             };
                         });
 
-                        // Use crate:: for runtime role lookup
                         role_checks.push(quote! {
                             for role in <#cap_ident as ::gritshield::security::rbac::GritCapabilityRuntime>::allowed_roles() {
                                 if ctx.has_role(role) {
@@ -344,7 +362,6 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
                     || path.is_ident("delete")
                 {
                     matched_method = Some(path.get_ident().unwrap().to_string().to_uppercase());
-
                     if let Ok(args) = attr.parse_args::<RouteArgs>() {
                         route_args = Some(args);
                     }
@@ -362,7 +379,6 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
                     Some(lit) => quote! { Some(#lit) },
                     None => quote! { None },
                 };
-
                 let body_schema = match args.body {
                     Some(schema_path) => {
                         let schema_name = schema_path
@@ -377,7 +393,6 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
 
                 let http_method_ident = Ident::new(&http_method, fn_name.span());
                 let wrapper_name = Ident::new(&format!("{}_wrapper", fn_name), fn_name.span());
-
                 let is_async = method.sig.asyncness.is_some();
 
                 // ─── BUILD ARGUMENT DISPATCH ───
@@ -385,7 +400,7 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
                 let mut dispatch_args = vec![];
                 let mut dispatch_dependency_types: Vec<Type> = vec![];
 
-                for (_i, arg) in method.sig.inputs.iter().enumerate() {
+                for arg in method.sig.inputs.iter() {
                     if matches!(arg, syn::FnArg::Receiver(_)) {
                         continue;
                     }
@@ -397,6 +412,15 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
                         if type_str.contains("RequestContext") {
                             dispatch_args.push(quote! { ctx });
                             continue;
+                        }
+
+                        if is_paradigm_b {
+                            return Err(syn::Error::new_spanned(
+                                arg_type,
+                                "in a compile-time-wired controller (container = ...), \
+                                 method parameters other than RequestContext are not allowed; \
+                                 declare dependencies as struct fields so `wire()` can inject them",
+                            ));
                         }
 
                         let (_is_arc, inner_type) = unwrap_arc_type(&arg_type);
@@ -430,52 +454,66 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
                     .iter()
                     .any(|arg| matches!(arg, syn::FnArg::Receiver(_)));
 
-                let missing_controller_msg = std::concat!(
-                    "GritShield Routing Fault: Structural Controller component '",
-                    std::stringify!(#self_ty),
-                    "' was not instantiated in the DI container."
-                );
-
-                if has_self {
-                    dispatch_dependency_types.push((**self_ty).clone());
-                }
-
-                let invocation = if has_self {
+                // ─── CONTROLLER RESOLUTION: the only paradigm branch ───
+                let controller_resolution = if !has_self {
+                    quote! { #self_ty::#fn_name(#(#dispatch_args),*) }
+                } else if let Some(cty) = &container_ty {
+                    // Paradigm B: compile-time wired.
+                    // Missing HasComponent<T> bound on #cty is a hard compiler error here.
+                    quote! {
+                        let controller = #self_ty::wire(&#cty::get_global());
+                        controller.#fn_name(#(#dispatch_args),*)
+                    }
+                } else {
+                    // Paradigm A: runtime container, unchanged.
+                    let missing_controller_msg = std::concat!(
+                        "GritShield Routing Fault: Structural Controller component '",
+                        std::stringify!(#self_ty),
+                        "' was not instantiated in the DI container."
+                    );
                     quote! {
                         let controller = ::gritshield::core::ioc::CONTEXT.resolve::<#self_ty>().expect(
                             #missing_controller_msg
                         );
                         controller.#fn_name(#(#dispatch_args),*)
                     }
-                } else {
-                    quote! {
-                        #self_ty::#fn_name(#(#dispatch_args),*)
-                    }
                 };
 
                 let handler_call = if is_async {
-                    quote! {
-                        #invocation.await.into_response()
-                    }
+                    quote! { #controller_resolution.await.into_response() }
                 } else {
-                    quote! {
-                        #invocation.into_response()
-                    }
+                    quote! { #controller_resolution.into_response() }
                 };
 
-                let edge_submissions = dispatch_dependency_types.iter().map(|dep_ty| {
-                    quote! {
-                        gritshield::inventory::submit! {
-                            gritshield::core::ioc::DependencyEdge {
-                                component: std::stringify!(#fn_name),
-                                requires: std::stringify!(#dep_ty),
-                            }
-                        }
+                // Paradigm B: controller's field dependencies are proven by
+                // HasComponent bounds, not by CONTEXT.resolve, so do NOT emit
+                // DependencyEdge for them (would cause false boot-time errors).
+                // Paradigm A: emit edges for everything the runtime path resolves.
+                let edge_submissions: Vec<TokenStream> = if is_paradigm_b {
+                    vec![]
+                } else {
+                    if has_self {
+                        dispatch_dependency_types.push((**self_ty).clone());
                     }
-                });
+                    dispatch_dependency_types
+                        .iter()
+                        .map(|dep_ty| {
+                            quote! {
+                                gritshield::inventory::submit! {
+                                    gritshield::core::ioc::DependencyEdge {
+                                        component: std::stringify!(#fn_name),
+                                        requires: std::stringify!(#dep_ty),
+                                    }
+                                }
+                            }
+                        })
+                        .collect()
+                };
 
                 inventory_submissions.push(quote! {
-                    fn #wrapper_name(ctx: ::gritshield::routing::engine::RequestContext) -> ::gritshield::futures::future::BoxFuture<'static, ::gritshield::http::response::Response> {
+                    fn #wrapper_name(ctx: ::gritshield::routing::engine::RequestContext)
+                        -> ::gritshield::futures::future::BoxFuture<'static, ::gritshield::http::response::Response>
+                    {
                         use ::gritshield::routing::engine::IntoResponse;
                         use ::gritshield::futures::future::FutureExt;
 
