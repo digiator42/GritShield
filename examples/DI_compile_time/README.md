@@ -1,22 +1,14 @@
-# Dependency Injection
+# Compile-Time DI
 
-Two independent DI engines in one binary: a dynamic container and a compile-time container.
-
-```bash
-cargo run --manifest-path examples/dependency_injection/Cargo.toml
-```
+`WireContainer` + `GritWire` + `container = AppContainer` on routes. Missing dependencies are compile errors via `HasComponent<T>`; no runtime registry.
 
 ```bash
-curl -X POST localhost:8085/api/billing/charge -H 'Content-Type: application/json' -d '{"amount_cents":4200}'
-curl localhost:8085/api/billing/invoice/acme
-curl localhost:8085/api/billing/graph
-curl localhost:8085/api/strict/info
-curl -X POST localhost:8085/api/strict/refund -H 'Content-Type: application/json' -d '{"amount_cents":4200}'
+cargo run --manifest-path examples/DI_compile_time/Cargo.toml
+curl localhost:8095/health
+curl localhost:8095/api/orders/42
 ```
 
-- Dynamic: `#[component]` on an impl with `pub fn new(...)`, or `#[derive(GritComponent)]` for a bag of collaborators. Handler parameters such as `Arc<PaymentService>` are resolved by the route macro.
-- `mark_injectable!(AppConfig);` at module scope plus `inject!(AppConfig, value);` before `Router::new()` register values the container cannot build. A non-`Arc` constructor parameter is cloned from the container.
-- Compile-time: `#[derive(WireContainer)]` (fields must be `Arc<T>`) + `#[derive(GritWire)]`, then `Type::wire(&container)`. Missing pieces are compile errors.
-- `GET /api/billing/graph` returns the dynamic graph as Mermaid (`AutoWire::export_dot()` gives Graphviz).
-- `#[grit(skip)]` zero-initializes a field; use it only for `Option`/`MaybeUninit`-style fields.
-- `src/components.rs` defines the services, `src/dynamic.rs` the dynamic handlers, `src/strict.rs` the wired controller and its manual routes.
+- `#[derive(WireContainer)]` requires `Arc<T>` fields and generates `HasComponent<T>` plus `set_global()` / `get_global()`.
+- Call `AppContainer::set_global(...)` in `main` before launching; routes resolve components from the compile-time container first, then runtime DI.
+- Inject any container component into a normal handler (`#[get("/new")] async fn new_route(service: Arc<OrderService>)`), or strictly prove it with `#[get("/", container = AppContainer)]` / `#[controller("/api", container = AppContainer)]`.
+- Runtime DI (`#[component]`, `#[derive(GritComponent)]`) is independent and unchanged.

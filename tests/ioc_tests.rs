@@ -77,6 +77,26 @@ fn test_strict_compile_time_wiring() {
     assert_eq!(service.db.url, "postgres://localhost");
 }
 
+#[derive(Clone, WireContainer)]
+pub struct GlobalTestContainer {
+    pub db: Arc<MockDatabase>,
+}
+
+#[test]
+fn test_wire_container_global_and_marker() {
+    fn assert_wire_injectable<T: gritshield::core::ioc::GritWireInjectable>() {}
+    assert_wire_injectable::<MockTestService>();
+
+    let container = Arc::new(GlobalTestContainer {
+        db: Arc::new(MockDatabase { url: "global".into() }),
+    });
+    GlobalTestContainer::set_global(container);
+
+    let global = GlobalTestContainer::get_global();
+    let db = <GlobalTestContainer as gritshield::core::ioc::HasComponent<MockDatabase>>::get_component(&global);
+    assert_eq!(db.url, "global");
+}
+
 #[cfg(test)]
 mod tests {
     use gritshield::{core::CONTEXT, mock};

@@ -240,33 +240,73 @@ pub fn expand_grit_component(input: DeriveInput) -> TokenStream {
 pub fn expand_wire_container(input: DeriveInput) -> TokenStream {
     let name = &input.ident;
     let mut trait_impls = vec![];
+    let mut component_registrations = vec![];
+    let mut provided_submissions = vec![];
 
-    if let Data::Struct(data) = input.data {
-        if let Fields::Named(fields) = data.fields {
-            for field in fields.named {
-                let field_name = field.ident.unwrap();
-                let field_type = field.ty;
-                let (_is_arc, inner_type) = unwrap_arc_type(&field_type);
-
-                trait_impls.push(quote! {
-                    impl ::gritshield::core::ioc::HasComponent<#inner_type> for #name {
-                        fn get_component(&self) -> std::sync::Arc<#inner_type> {
-                            self.#field_name.clone()
-                        }
-                    }
-                });
+    let fields = match input.data {
+        Data::Struct(data) => match data.fields {
+            Fields::Named(fields) => fields.named,
+            _ => {
+                return syn::Error::new_spanned(name, "WireContainer needs named fields.")
+                    .to_compile_error()
+                    .into()
             }
+        },
+        _ => {
+            return syn::Error::new_spanned(name, "WireContainer needs a struct.")
+                .to_compile_error()
+                .into()
         }
+    };
+
+    for field in fields {
+        let field_name = field.ident.unwrap();
+        let field_type = &field.ty;
+        let (is_arc, inner_type) = unwrap_arc_type(field_type);
+
+        if !is_arc {
+            return syn::Error::new_spanned(
+                field_type,
+                "WireContainer fields must be Arc<T> so HasComponent<T> can return a shared handle.",
+            )
+            .to_compile_error()
+            .into();
+        }
+
+        trait_impls.push(quote! {
+            impl ::gritshield::core::ioc::HasComponent<#inner_type> for #name {
+                fn get_component(&self) -> std::sync::Arc<#inner_type> {
+                    self.#field_name.clone()
+                }
+            }
+        });
+
+        component_registrations.push(quote! {
+            ::gritshield::core::ioc::register_wire_component(
+                <Self as ::gritshield::core::ioc::HasComponent<#inner_type>>::get_component(&self)
+            );
+        });
+
+        provided_submissions.push(quote! {
+            ::gritshield::inventory::submit! {
+                ::gritshield::core::ioc::ProvidedComponent {
+                    name: std::stringify!(#inner_type),
+                    kind: ::gritshield::core::ioc::ComponentKind::Singleton,
+                }
+            }
+        });
     }
 
     let expanded = quote! {
         impl ::gritshield::core::ioc::StrictContainer for #name {}
         #(#trait_impls)*
+        #(#provided_submissions)*
 
         impl #name {
             /// Registers this container as the application's global one.
             /// Call once in main() before Router::new().
             pub fn set_global(self: std::sync::Arc<Self>) {
+                #(#component_registrations)*
                 ::gritshield::core::ioc::set_wire_container(self);
             }
 

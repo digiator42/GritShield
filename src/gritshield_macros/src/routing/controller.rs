@@ -36,6 +36,7 @@ pub struct RouteArgs {
     pub path: LitStr,
     pub required_role: Option<LitStr>,
     pub body: Option<syn::Path>,
+    pub container: Option<Type>,
 }
 
 impl Parse for RouteArgs {
@@ -43,6 +44,7 @@ impl Parse for RouteArgs {
         let path: LitStr = input.parse()?;
         let mut required_role = None;
         let mut body = None;
+        let mut container = None;
 
         while input.peek(Token![,]) {
             input.parse::<Token![,]>()?;
@@ -53,11 +55,70 @@ impl Parse for RouteArgs {
             } else if key == "body" {
                 input.parse::<Token![=]>()?;
                 body = Some(input.parse::<syn::Path>()?);
+            } else if key == "container" {
+                input.parse::<Token![=]>()?;
+                container = Some(input.parse::<Type>()?);
+            } else {
+                return Err(syn::Error::new_spanned(
+                    key,
+                    "unknown route argument; expected `role`, `body`, or `container = Type`",
+                ));
             }
         }
 
-        Ok(RouteArgs { path, required_role, body })
+        Ok(RouteArgs { path, required_role, body, container })
     }
+}
+
+fn compile_time_resolution(
+    arg_name: &Ident,
+    arg_type: &Type,
+    container_ty: &Type,
+) -> (TokenStream, TokenStream) {
+    let (is_arc, inner_type) = unwrap_arc_type(arg_type);
+    let check = quote! {
+        const _: fn() = || {
+            fn assert_has_component<C, T>()
+            where
+                C: ::gritshield::core::ioc::StrictContainer
+                    + ::gritshield::core::ioc::HasComponent<T>,
+            {}
+            assert_has_component::<#container_ty, #inner_type>();
+        };
+    };
+    let binding = quote! {
+        let #arg_name: ::std::sync::Arc<#inner_type> =
+            <#container_ty as ::gritshield::core::ioc::HasComponent<#inner_type>>::get_component(
+                &#container_ty::get_global()
+            );
+    };
+    let invocation = if is_arc {
+        quote! { #arg_name }
+    } else {
+        quote! { (*#arg_name).clone() }
+    };
+    (quote! { #check #binding }, invocation)
+}
+
+fn unified_resolution(
+    arg_name: &Ident,
+    arg_type: &Type,
+) -> (TokenStream, TokenStream, Type) {
+    let (is_arc, inner_type) = unwrap_arc_type(arg_type);
+    let resolution = quote! {
+        let #arg_name: ::std::sync::Arc<#inner_type> =
+            ::gritshield::core::ioc::wire_resolve::<#inner_type>()
+                .or_else(|| ::gritshield::core::ioc::CONTEXT.resolve::<#inner_type>())
+                .unwrap_or_else(|| panic!(
+                    std::concat!("DI Error: Missing component '", std::stringify!(#inner_type), "'")
+                ));
+    };
+    let invocation = if is_arc {
+        quote! { #arg_name }
+    } else {
+        quote! { (*#arg_name).clone() }
+    };
+    (resolution, invocation, inner_type)
 }
 
 pub fn expand_http_method(
@@ -69,6 +130,7 @@ pub fn expand_http_method(
     let mut input_fn: ItemFn = syn::parse2(item)?;
 
     let path = args.path;
+    let route_container = args.container;
     let required_role_opt = match args.required_role {
         Some(lit) => quote! { Some(#lit) },
         None => quote! { None },
@@ -184,35 +246,41 @@ pub fn expand_http_method(
             if let syn::Pat::Ident(pat_ident) = &*pat_type.pat {
                 let arg_name = &pat_ident.ident;
                 let arg_type = &pat_type.ty;
-                let (_is_arc, inner_type) = unwrap_arc_type(&arg_type);
 
-                dependency_resolutions.push(quote! {
-                    const _: fn() = || {
-                        fn assert_runtime_injectable<T: ::gritshield::core::ioc::RuntimeInjectable>() {}
-                        assert_runtime_injectable::<#inner_type>();
-                    };
-                    let #arg_name = ::gritshield::core::ioc::CONTEXT.resolve::<#inner_type>().expect(
-                        std::concat!("DI Error: Missing component '", std::stringify!(#inner_type), "' for standalone router handler context")
-                    );
-                });
+                if let Some(container_ty) = &route_container {
+                    let (resolution, invocation) =
+                        compile_time_resolution(arg_name, arg_type, container_ty);
+                    dependency_resolutions.push(resolution);
+                    invocation_args.push(invocation);
+                    continue;
+                }
 
-                invocation_args.push(quote! { #arg_name });
+                let (resolution, invocation, inner_type) = unified_resolution(arg_name, arg_type);
+                dependency_resolutions.push(resolution);
+                invocation_args.push(invocation);
                 dependency_inner_types.push(inner_type);
             }
         }
     }
 
     // ─── EDGE SUBMISSIONS ───
-    let edge_submissions = dependency_inner_types.iter().map(|inner_type| {
-        quote! {
-            gritshield::inventory::submit! {
-                gritshield::core::ioc::DependencyEdge {
-                    component: std::stringify!(#fn_name),
-                    requires: std::stringify!(#inner_type),
+    let edge_submissions: Vec<TokenStream> = if route_container.is_some() {
+        vec![]
+    } else {
+        dependency_inner_types
+            .iter()
+            .map(|inner_type| {
+                quote! {
+                    gritshield::inventory::submit! {
+                        gritshield::core::ioc::DependencyEdge {
+                            component: std::stringify!(#fn_name),
+                            requires: std::stringify!(#inner_type),
+                        }
+                    }
                 }
-            }
-        }
-    });
+            })
+            .collect()
+    };
 
     // ─── GENERATE HANDLER CALL ───
     let handler_call = if is_async {
@@ -406,6 +474,15 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
                     }
 
                     if let syn::FnArg::Typed(pat_type) = arg {
+                        let arg_name = match &*pat_type.pat {
+                            syn::Pat::Ident(pat_ident) => &pat_ident.ident,
+                            _ => {
+                                return Err(syn::Error::new_spanned(
+                                    &*pat_type.pat,
+                                    "controller handler parameters must be plain identifiers",
+                                ))
+                            }
+                        };
                         let arg_type = &pat_type.ty;
                         let type_str = quote! { #arg_type }.to_string();
 
@@ -414,36 +491,18 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
                             continue;
                         }
 
-                        if is_paradigm_b {
-                            return Err(syn::Error::new_spanned(
-                                arg_type,
-                                "in a compile-time-wired controller (container = ...), \
-                                 method parameters other than RequestContext are not allowed; \
-                                 declare dependencies as struct fields so `wire()` can inject them",
-                            ));
+                        if let Some(cty) = &container_ty {
+                            let (check, invocation) =
+                                compile_time_resolution(arg_name, arg_type, cty);
+                            dispatch_checks.push(check);
+                            dispatch_args.push(invocation);
+                            continue;
                         }
 
-                        let (_is_arc, inner_type) = unwrap_arc_type(&arg_type);
-
-                        dispatch_checks.push(quote! {
-                            const _: fn() = || {
-                                fn assert_runtime_injectable<T: ::gritshield::core::ioc::RuntimeInjectable>() {}
-                                assert_runtime_injectable::<#inner_type>();
-                            };
-                        });
-
-                        dispatch_args.push(quote! {
-                            ::gritshield::core::ioc::CONTEXT.resolve::<#inner_type>().expect(
-                                std::concat!(
-                                    "GritShield Route Dispatch Error: Failed to satisfy parameter dependency '",
-                                    std::stringify!(#inner_type),
-                                    "' for route handler '",
-                                    std::stringify!(#fn_name),
-                                    "'."
-                                )
-                            )
-                        });
-
+                        let (resolution, invocation, inner_type) =
+                            unified_resolution(arg_name, arg_type);
+                        dispatch_checks.push(resolution);
+                        dispatch_args.push(invocation);
                         dispatch_dependency_types.push(inner_type);
                     }
                 }

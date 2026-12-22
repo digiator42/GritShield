@@ -5,6 +5,12 @@ use gritshield::routing::engine::ShieldResult;
 use serde_json::json;
 use std::sync::Arc;
 
+
+#[get("/test")]
+async fn new_test(payments: Arc<PaymentService>) -> Response {
+    Response::ok("Ok")
+}
+
 pub struct BillingController;
 
 #[controller("/api/billing")]

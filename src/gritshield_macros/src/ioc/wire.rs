@@ -1,80 +1,7 @@
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{
-    parse::{Parse, ParseStream},
-    punctuated::Punctuated,
-    Attribute, Data, DeriveInput, Error, Fields, Ident, LitStr, Meta, Result, Token, Type,
-};
+use syn::{Data, DeriveInput, Error, Fields, Result};
 use crate::core_parser::unwrap_arc_type;
-
-// ---- Attribute parsing ----------------------------------------------------
-
-#[derive(Default)]
-struct GritWireAttrs {
-    container: Option<Type>,
-    routes: Vec<RouteSpec>,
-}
-
-struct RouteSpec {
-    path: LitStr,
-    method: Ident,   // GET, POST, ...
-    handler: Ident,  // controller method name
-}
-
-impl Parse for RouteSpec {
-    fn parse(input: ParseStream) -> Result<Self> {
-        let content;
-        syn::parenthesized!(content in input);
-        let path: LitStr = content.parse()?;
-        content.parse::<Token![,]>()?;
-        let method: Ident = content.parse()?;
-        content.parse::<Token![,]>()?;
-        let handler: Ident = content.parse()?;
-        Ok(RouteSpec { path, method, handler })
-    }
-}
-
-impl Parse for GritWireAttrs {
-    fn parse(input: ParseStream) -> Result<Self> {
-        let mut out = GritWireAttrs::default();
-        while !input.is_empty() {
-            let key: Ident = input.parse()?;
-            if key == "container" {
-                input.parse::<Token![=]>()?;
-                out.container = Some(input.parse()?);
-            } else if key == "routes" {
-                let content;
-                syn::parenthesized!(content in input);
-                let specs: Punctuated<RouteSpec, Token![,]> =
-                    content.parse_terminated(RouteSpec::parse, Token![,])?;
-                out.routes.extend(specs);
-            } else {
-                return Err(Error::new_spanned(
-                    key,
-                    "unknown GritWire attribute; expected `container = Type` or `routes(...)`",
-                ));
-            }
-            if input.peek(Token![,]) {
-                input.parse::<Token![,]>()?;
-            }
-        }
-        Ok(out)
-    }
-}
-
-fn parse_grit_attrs(attrs: &[Attribute]) -> Result<GritWireAttrs> {
-    let mut out = GritWireAttrs::default();
-    for attr in attrs {
-        if !attr.path().is_ident("grit") { continue; }
-        let Meta::List(list) = &attr.meta else {
-            return Err(Error::new_spanned(attr, "expected #[grit(...)]"));
-        };
-        let parsed: GritWireAttrs = syn::parse2(list.tokens.clone())?;
-        if parsed.container.is_some() { out.container = parsed.container; }
-        out.routes.extend(parsed.routes);
-    }
-    Ok(out)
-}
 
 pub fn expand_grit_wire(input: DeriveInput) -> Result<TokenStream> {
     let name = &input.ident;
@@ -114,6 +41,8 @@ pub fn expand_grit_wire(input: DeriveInput) -> Result<TokenStream> {
     }
 
     Ok(quote! {
+        impl ::gritshield::core::ioc::GritWireInjectable for #name {}
+
         impl #name {
             /// Wires dependencies strictly at compile-time.
             /// Fails to compile if the container lacks a required dependency.
