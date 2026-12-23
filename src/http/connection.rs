@@ -145,6 +145,8 @@ pub async fn handle_connection(mut stream: TcpStream, peer_addr: SocketAddr, rou
                     req.headers.keys().map(|k| k.to_lowercase()).collect();
 
                 let mut ctx = RequestContext {
+                    container: router.container.clone(),
+                    wire_components: router.wire_components.clone(),
                     params,
                     telemetry: router.telemetry.clone(),
                     event_bus: router.event_bus.clone(),

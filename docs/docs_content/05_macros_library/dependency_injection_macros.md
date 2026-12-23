@@ -164,18 +164,17 @@ required by component 'PaymentService'
 
 **Strict Container** (`HasComponent<T>` trait bounds)
 
-**compile-time refers to the proof, not to every
-lookup.** When you name a container (`container = AppContainer`) or call
-`Type::wire(&container)`, rustc checks `C: StrictContainer + HasComponent<T>` for
-every dependency. Remove a field from the container and the build fails.
+**Compile-time refers to the proof, not to every lookup.** When you name a
+container (`container = AppContainer`) or call `Type::wire(&container)`, rustc
+checks `C: StrictContainer + HasComponent<T>` for every dependency. Remove a
+field from the container and the build fails.
 
-At runtime, a route still needs to find the container instance that `main`
-constructed, because macro-generated route wrappers are static functions with no
-access to `main`'s locals. `set_global()` stores it in `WIRE_CONTAINERS`, so a
-`container = C` route does one `TypeId` lookup for the container per request,
-then a statically dispatched `Arc::clone` for each dependency. A keyword-less
-route does one `TypeId` lookup per component. Only manual `Type::wire(&container)`
-+ `.route(...)` avoids globals entirely.
+There are **no global statics**. You attach `Arc<C>` to the router with
+`Router::with_container(container)`; the router copies it onto `RequestContext`
+per request. A `container = C` route calls `ctx.resolve_strict::<C, T>()` — one
+`downcast_ref::<C>()` then a statically dispatched `Arc::clone` per dependency.
+`Router::with_container` also mounts only the auto-routes declared for `C`, so
+two containers never collide.
 
 ### 1. Declare the container
 
@@ -197,12 +196,12 @@ pub struct AppContainer {
 }
 ```
 
-Multiple container types can coexist — each gets its own global slot.
+Multiple container types can coexist; each router holds one.
 
-### 2. Register it once in `main`
+### 2. Attach it to the router in `main`
 
-Call `set_global()` before launching. It registers the container and publishes
-its components for keyword-less resolution and `AutoWire::verify()`.
+`Router::with_container` takes `Arc<C>`, publishes `C`'s components for
+keyword-less routes, and mounts only the auto-routes declared for `C`.
 
 ```rust
 #[launch]
@@ -211,9 +210,11 @@ async fn main() {
     let config = Arc::new(AppConfig::from_env());
     let service = Arc::new(OrderService::new(db.clone()));
 
-    Arc::new(AppContainer { db, config, service }).set_global();
+    let container = Arc::new(AppContainer { db, config, service });
 
-    Shield::build().launch();
+    Shield::build()
+        .router(Router::with_container(container))
+        .launch();
 }
 ```
 
@@ -240,7 +241,7 @@ impl OrderController {
 ```
 
 For a controller with `&self`, the struct derives `#[derive(GritWire)]` so
-`Self::wire(&C::get_global())` builds it from `C`'s fields with rustc-checked
+`Self::wire(ctx.container::<C>())` builds it from `C`'s fields with rustc-checked
 bounds. For parameter-only injection, `GritWire` is not needed.
 
 If `OrderService` is missing from `AppContainer`, compilation fails:
@@ -260,18 +261,18 @@ async fn new_route(service: Arc<OrderService>) -> Response {
 }
 ```
 
-Resolution order is `wire_resolve::<T>()` (components registered by
-`set_global()`) then `CONTEXT.resolve::<T>()` (Paradigm A / `#[prebuilt]`). This
-is a **runtime `TypeId` lookup** with no handler-site `HasComponent<T>` bound:
+Resolution order is `ctx.wire_resolve::<T>()` (components of the router's
+container) then `CONTEXT.resolve::<T>()` (Paradigm A / `#[prebuilt]`). This is a
+**runtime `TypeId` lookup** with no handler-site `HasComponent<T>` bound:
 `WireContainer` proved its own fields at derive time, and `AutoWire::verify()`
 checks every handler's `DependencyEdge` at boot, so a missing dependency fails
 at boot or first request rather than at compile time.
 
 | Mode | Proof | Dispatch | Wiring in `main` |
 |---|---|---|---|
-| `container = C` | rustc `HasComponent<T>` | 1 container lookup + static `Arc::clone` | `set_global()` |
-| Keyword-less | boot `AutoWire::verify()` | `TypeId` lookup, then `CONTEXT` fallback | `set_global()` |
-| `Type::wire(&container)` + `.route(...)` | rustc `HasComponent<T>` | static, no global lookup | manual routes |
+| `container = C` | rustc `HasComponent<T>` | `downcast_ref::<C>()` + static `Arc::clone` | `Router::with_container` |
+| Keyword-less | boot `AutoWire::verify()` | `TypeId` lookup, then `CONTEXT` fallback | `Router::with_container` |
+| `Type::wire(&container)` + `.route(...)` | rustc `HasComponent<T>` | static, no router container needed | manual routes |
 
 ## What Happens When a Dependency is Missing?
 

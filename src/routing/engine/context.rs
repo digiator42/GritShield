@@ -18,8 +18,12 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RequestContext {
+    #[doc(hidden)]
+    pub container: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    #[doc(hidden)]
+    pub wire_components: Arc<HashMap<std::any::TypeId, Arc<dyn std::any::Any + Send + Sync>>>,
     pub req: Request,
     pub telemetry: SystemTelemetry,
     pub event_bus: Arc<EventBus>,
@@ -39,9 +43,64 @@ pub struct RequestContext {
     pub role_inheritance: Arc<HashMap<String, Vec<String>>>,
 }
 
+impl std::fmt::Debug for RequestContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RequestContext")
+            .field("req", &self.req)
+            .field("params", &self.params)
+            .field("peer_addr", &self.peer_addr)
+            .field("claims", &self.claims)
+            .field("start_time", &self.start_time)
+            .finish()
+    }
+}
+
 impl RequestContext {
+    /// Resolves `T` from the typed container attached to the router, with the
+    /// `C: HasComponent<T>` bound checked at compile time.
+    pub fn resolve_strict<C, T>(&self) -> Arc<T>
+    where
+        C: crate::core::ioc::StrictContainer + crate::core::ioc::HasComponent<T> + Send + Sync + 'static,
+        T: Send + Sync + 'static,
+    {
+        let raw = self.container.as_ref().expect(
+            "Router has no container; use Router::with_container(Arc::new(container))",
+        );
+        let typed = raw.downcast_ref::<C>().unwrap_or_else(|| {
+            panic!(
+                "Container type mismatch: route expected '{}', but Router holds a different container type",
+                std::any::type_name::<C>()
+            )
+        });
+        <C as crate::core::ioc::HasComponent<T>>::get_component(typed)
+    }
+
+    /// Borrows the typed container attached to the router for `Type::wire(&C)`.
+    pub fn container<C>(&self) -> &C
+    where
+        C: crate::core::ioc::StrictContainer + Send + Sync + 'static,
+    {
+        self.container
+            .as_ref()
+            .expect("Router has no container; use Router::with_container(Arc::new(container))")
+            .downcast_ref::<C>()
+            .expect("Container type mismatch in Router")
+    }
+
+    /// Resolves a component registered on the router's container by a
+    /// keyword-less route, without naming the container type.
+    pub fn wire_resolve<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        self.wire_components
+            .get(&std::any::TypeId::of::<T>())
+            .cloned()?
+            .downcast::<T>()
+            .ok()
+    }
+
     pub fn new() -> Self {
         Self {
+            container: None,
+            wire_components: Arc::new(HashMap::new()),
             req: Request::new(),
             telemetry: SystemTelemetry::new(),
             event_bus: Arc::new(EventBus::init()),

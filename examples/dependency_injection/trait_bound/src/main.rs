@@ -112,15 +112,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let repo = Arc::new(OrderRepository::new(db.clone()));
     let service = Arc::new(OrderService::new(repo.clone(), (*config).clone()));
 
-    // All container that holds your deps, has to be set glopally, in order to set them in WIRE_CONTAINERS map
-    Arc::new(AppContainer {
+    let container = Arc::new(AppContainer {
         db,
         config,
         repo,
         service,
-    })
-    .set_global();
+    });
 
-    Shield::build().port("8095").launch();
+    Shield::build()
+        .port("8095")
+        .router(Router::with_container(container))
+        .launch();
     Ok(())
 }

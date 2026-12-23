@@ -232,7 +232,7 @@ pub fn expand_grit_component(input: DeriveInput) -> TokenStream {
 pub fn expand_wire_container(input: DeriveInput) -> TokenStream {
     let name = &input.ident;
     let mut trait_impls = vec![];
-    let mut component_registrations = vec![];
+    let mut component_insertions = vec![];
     let mut provided_submissions = vec![];
 
     let fields = match input.data {
@@ -279,9 +279,11 @@ pub fn expand_wire_container(input: DeriveInput) -> TokenStream {
             }
         });
 
-        component_registrations.push(quote! {
-            ::gritshield::core::ioc::register_wire_component(
-                <Self as ::gritshield::core::ioc::HasComponent<#inner_type>>::get_component(&self)
+        component_insertions.push(quote! {
+            map.insert(
+                ::std::any::TypeId::of::<#inner_type>(),
+                <Self as ::gritshield::core::ioc::HasComponent<#inner_type>>::get_component(self)
+                    as ::std::sync::Arc<dyn ::std::any::Any + Send + Sync>
             );
         });
 
@@ -300,21 +302,14 @@ pub fn expand_wire_container(input: DeriveInput) -> TokenStream {
         #(#trait_impls)*
         #(#provided_submissions)*
 
-        impl #name {
-            /// Registers this container as the application's global one.
-            /// Call once in main() before Router::new().
-            pub fn set_global(self: std::sync::Arc<Self>) {
-                #(#component_registrations)*
-                ::gritshield::core::ioc::set_wire_container(self);
-            }
-
-            /// Fetches the globally registered container. Panics with a clear
-            /// message if set_global() was never called.
-            pub fn get_global() -> std::sync::Arc<Self> {
-                ::gritshield::core::ioc::get_wire_container::<Self>().expect(
-                    "Global WireContainer not set. Call <YourContainer>::set_global(Arc::new(container)) \
-                     in main() before Router::new()."
-                )
+        impl ::gritshield::core::ioc::WireContainerComponents for #name {
+            fn components(&self) -> ::std::collections::HashMap<
+                ::std::any::TypeId,
+                ::std::sync::Arc<dyn ::std::any::Any + Send + Sync>
+            > {
+                let mut map = ::std::collections::HashMap::new();
+                #(#component_insertions)*
+                map
             }
         }
     };

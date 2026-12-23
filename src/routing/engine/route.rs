@@ -19,6 +19,7 @@ pub struct AutoRoute {
     pub required_role: Option<&'static str>,
     pub capabilities: Option<&'static str>,
     pub request_body_schema: Option<&'static str>,
+    pub container_type_id: Option<std::any::TypeId>,
 }
 
 // Tell the compiler to create a tracking registry for AutoRoute elements

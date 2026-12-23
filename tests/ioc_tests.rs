@@ -113,18 +113,71 @@ pub struct PlainFieldContainer {
 }
 
 #[test]
-fn test_wire_container_global_and_marker() {
+fn test_wire_container_components_and_marker() {
+    use gritshield::routing::engine::{RequestContext, Router};
+
     fn assert_wire_injectable<T: gritshield::core::ioc::GritWireInjectable>() {}
     assert_wire_injectable::<MockTestService>();
 
     let container = Arc::new(GlobalTestContainer {
-        db: Arc::new(MockDatabase { url: "global".into() }),
+        db: Arc::new(MockDatabase { url: "wired".into() }),
     });
-    GlobalTestContainer::set_global(container);
 
-    let global = GlobalTestContainer::get_global();
-    let db = <GlobalTestContainer as gritshield::core::ioc::HasComponent<MockDatabase>>::get_component(&global);
-    assert_eq!(db.url, "global");
+    let router = Router::with_container(container);
+    assert!(router.container.is_some());
+    assert!(router.wire_components.len() == 1);
+
+    let mut ctx = RequestContext::new();
+    ctx.container = router.container.clone();
+    ctx.wire_components = router.wire_components.clone();
+
+    let db = ctx.resolve_strict::<GlobalTestContainer, MockDatabase>();
+    assert_eq!(db.url, "wired");
+    assert_eq!(ctx.container::<GlobalTestContainer>().db.url, "wired");
+    assert_eq!(ctx.wire_resolve::<MockDatabase>().unwrap().url, "wired");
+}
+
+#[derive(Clone, WireContainer)]
+pub struct RouteContainerA {
+    pub db: Arc<MockDatabase>,
+}
+
+#[derive(Clone, WireContainer)]
+pub struct RouteContainerB {
+    pub logger: Arc<MockLogger>,
+}
+
+#[gritshield::get("/__strict_a", container = RouteContainerA)]
+async fn strict_a(db: Arc<MockDatabase>) -> gritshield::prelude::Response {
+    gritshield::prelude::Response::ok(db.url.clone())
+}
+
+#[gritshield::get("/__strict_b", container = RouteContainerB)]
+async fn strict_b(_logger: Arc<MockLogger>) -> gritshield::prelude::Response {
+    gritshield::prelude::Response::ok("logger ok".to_string())
+}
+
+#[test]
+fn test_typed_router_isolates_containers() {
+    use gritshield::routing::engine::Router;
+
+    let a = Arc::new(RouteContainerA {
+        db: Arc::new(MockDatabase { url: "a".into() }),
+    });
+    let router_a = Router::with_container(a);
+    assert!(router_a.root.children.contains_key("__strict_a"));
+    assert!(!router_a.root.children.contains_key("__strict_b"));
+
+    let b = Arc::new(RouteContainerB {
+        logger: Arc::new(MockLogger),
+    });
+    let router_b = Router::with_container(b);
+    assert!(router_b.root.children.contains_key("__strict_b"));
+    assert!(!router_b.root.children.contains_key("__strict_a"));
+
+    let all = Router::new();
+    assert!(all.root.children.contains_key("__strict_a"));
+    assert!(all.root.children.contains_key("__strict_b"));
 }
 
 #[test]

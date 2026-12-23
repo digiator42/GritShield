@@ -47,11 +47,16 @@ pub fn method_color(method: &str) -> colored::ColoredString {
 }
 
 impl Router {
-    pub(crate) fn register_auto_routes(&mut self) {
+    pub(crate) fn register_auto_routes(&mut self, container_filter: Option<std::any::TypeId>) {
         let mut max_len = 0;
         let mut all_auto_routes = Vec::new();
 
         for route in inventory::iter::<AutoRoute> {
+            if let Some(expected) = container_filter {
+                if route.container_type_id.is_some() && route.container_type_id != Some(expected) {
+                    continue;
+                }
+            }
             all_auto_routes.push(route);
             let len = route.path.len();
             if len > max_len {

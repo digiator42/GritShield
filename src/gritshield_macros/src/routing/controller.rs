@@ -88,9 +88,7 @@ fn compile_time_resolution(
     };
     let binding = quote! {
         let #arg_name: ::std::sync::Arc<#inner_type> =
-            <#container_ty as ::gritshield::core::ioc::HasComponent<#inner_type>>::get_component(
-                &#container_ty::get_global()
-            );
+            ctx.resolve_strict::<#container_ty, #inner_type>();
     };
     let invocation = if is_arc {
         quote! { #arg_name }
@@ -107,7 +105,7 @@ fn unified_resolution(
     let (is_arc, inner_type) = unwrap_arc_type(arg_type);
     let resolution = quote! {
         let #arg_name: ::std::sync::Arc<#inner_type> =
-            ::gritshield::core::ioc::wire_resolve::<#inner_type>()
+            ctx.wire_resolve::<#inner_type>()
                 .or_else(|| ::gritshield::core::ioc::CONTEXT.resolve::<#inner_type>())
                 .unwrap_or_else(|| panic!(
                     std::concat!("DI Error: Missing component '", std::stringify!(#inner_type), "'")
@@ -131,6 +129,10 @@ pub fn expand_http_method(
 
     let path = args.path;
     let route_container = args.container;
+    let route_container_type_id = match &route_container {
+        Some(cty) => quote! { Some(std::any::TypeId::of::<#cty>()) },
+        None => quote! { None },
+    };
     let required_role_opt = match args.required_role {
         Some(lit) => quote! { Some(#lit) },
         None => quote! { None },
@@ -325,6 +327,7 @@ pub fn expand_http_method(
                 required_role: #required_role_opt,
                 capabilities: #route_assigned_capabilities,
                 request_body_schema: #body_schema,
+                container_type_id: #route_container_type_id,
             }
         }
 
@@ -341,13 +344,17 @@ pub fn expand_http_method(
 ///
 /// Paradigm B (compile-time DI):
 ///   `#[controller("/api", container = AppContainer)]`
-///   controller resolved via `Self::wire(&AppContainer::get_global())`.
+///   controller resolved via `Self::wire(ctx.container::<AppContainer>())`.
 ///   A missing `HasComponent<T>` bound on `AppContainer` is a hard compiler error.
 pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenStream> {
     let args: ControllerArgs = syn::parse2(attr)?;
     let base_path = args.base_path.value();
     let container_ty = args.container; // Option<Type>
     let is_paradigm_b = container_ty.is_some();
+    let controller_container_type_id = match &container_ty {
+        Some(cty) => quote! { Some(std::any::TypeId::of::<#cty>()) },
+        None => quote! { None },
+    };
 
     let mut input_impl: ItemImpl = syn::parse2(item)?;
     let self_ty = &input_impl.self_ty;
@@ -517,10 +524,10 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
                 let controller_resolution = if !has_self {
                     quote! { #self_ty::#fn_name(#(#dispatch_args),*) }
                 } else if let Some(cty) = &container_ty {
-                    // Paradigm B: compile-time wired.
+                    // Paradigm B: compile-time wired from the router's container.
                     // Missing HasComponent<T> bound on #cty is a hard compiler error here.
                     quote! {
-                        let controller = #self_ty::wire(&#cty::get_global());
+                        let controller = #self_ty::wire(ctx.container::<#cty>());
                         controller.#fn_name(#(#dispatch_args),*)
                     }
                 } else {
@@ -593,6 +600,7 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
                             required_role: #required_role_opt,
                             capabilities: #route_assigned_capabilities,
                             request_body_schema: #body_schema,
+                            container_type_id: #controller_container_type_id,
                         }
                     }
 

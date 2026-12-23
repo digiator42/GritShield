@@ -27,12 +27,13 @@ whose fields become `HasComponent<T>` trait impls. Name that container on a rout
 time; omit it and the handler falls back to runtime resolution.
 
 **Be precise about "compile-time":** the *proof* is compile-time (`HasComponent<T>`
-bounds checked by rustc); *dispatch* still goes through a global once per request.
-`set_global()` stores the container in `WIRE_CONTAINERS`, so `container = C` does
-one `TypeId` lookup to fetch it, then a static `Arc::clone` per dependency.
-Keyword-less handlers do a `TypeId` lookup per component and then try runtime
-`CONTEXT`. Only manual `Type::wire(&container)` + `.route(...)` has zero global
-lookups.
+bounds checked by rustc); *dispatch* still downcasts once per request. There are
+no globals: `Router::with_container(Arc::new(container))` attaches `C` to
+`RequestContext`, so `container = C` calls `ctx.resolve_strict::<C, T>()`
+(`downcast_ref::<C>()` + static `Arc::clone`) and mounts only routes for `C`.
+Keyword-less handlers do a `TypeId` lookup in `ctx.wire_resolve::<T>()` then try
+runtime `CONTEXT`. Only manual `Type::wire(&container)` + `.route(...)` avoids
+the router container entirely.
 
 ```rust
 use gritshield::prelude::*;
@@ -60,15 +61,17 @@ async fn main() {
     let db = Arc::new(DatabasePool::connect("postgres://localhost/orders").await.unwrap());
     let config = Arc::new(AppConfig::from_env());
     let service = Arc::new(OrderService::new(db.clone()));
-    Arc::new(AppContainer { db, config, service }).set_global();
-    Shield::build().launch();
+    let container = Arc::new(AppContainer { db, config, service });
+    Shield::build()
+        .router(Router::with_container(container))
+        .launch();
 }
 ```
 
 - `Arc<T>` fields are moved out as shared handles; plain `T: Clone` fields are
   cloned from the container's `Arc`. `#[grit(skip)]` excludes a non-DI field.
-- Multiple container types can be registered; each route picks one with
-  `container = C` (a type or path).
+- Each router holds one container; strict routes pick it with `container = C`,
+  and `Router::with_container` mounts only routes declared for that `C`.
 - Strict routes (`container = C`) fail to compile on a missing `HasComponent<T>`.
   Keyword-less routes are checked at boot by `AutoWire::verify()` and fall back
   to runtime DI (`#[component]`, `#[derive(GritComponent)]`, `#[prebuilt]`).
@@ -82,11 +85,11 @@ cargo run --manifest-path examples/DI_compile_time/Cargo.toml
 
 | | Paradigm A (dynamic) | Paradigm B (`container = C`) | Paradigm B (keyword-less) |
 |---|---|---|---|
-| You write | `#[component]` / `#[derive(GritComponent)]` / `#[prebuilt]` | `#[derive(WireContainer)]` + `container = C` | `#[derive(WireContainer)]` + `set_global()` |
-| Wiring happens | at boot, inside `Router::new()` | `set_global()` in `main` | `set_global()` in `main` |
+| You write | `#[component]` / `#[derive(GritComponent)]` / `#[prebuilt]` | `#[derive(WireContainer)]` + `container = C` | `#[derive(WireContainer)]` + `Router::with_container` |
+| Wiring happens | at boot, inside `Router::new()` | `Router::with_container` in `main` | `Router::with_container` in `main` |
 | Missing dependency | boot `verify()` panic / runtime panic | compile error | boot `verify()` panic / runtime panic |
 | Adding a handler | unchanged | unchanged | unchanged |
-| Per-request cost | one `TypeId` lookup per injected parameter | one container lookup + static `Arc::clone` | one `TypeId` lookup per component (+ `CONTEXT` fallback) |
+| Per-request cost | one `TypeId` lookup per injected parameter | `downcast_ref::<C>()` + static `Arc::clone` | one `TypeId` lookup per component (+ `CONTEXT` fallback) |
 
 `examples/dependency_injection` also serves its graph as Mermaid at
 `GET /api/billing/graph` (`AutoWire::export_dot()` gives Graphviz).

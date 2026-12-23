@@ -37,10 +37,24 @@ pub struct Router {
     pub role_inheritance: Arc<HashMap<String, Vec<String>>>,
     pub enable_lifecycle_logs: bool,
     pub secret_key: String,
+    pub container: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    pub wire_components: Arc<HashMap<std::any::TypeId, Arc<dyn std::any::Any + Send + Sync>>>,
 }
 
 impl Router {
-    pub fn new() -> Self {
+    /// Strict Paradigm B entry point: attaches `Arc<C>` to every request without
+    /// global state and mounts only auto-routes for `C` (plus framework routes).
+    pub fn with_container<C: crate::core::ioc::WireContainerComponents>(
+        container: Arc<C>,
+    ) -> Self {
+        let wire_components = Arc::new(crate::core::ioc::WireContainerComponents::components(&container));
+        let mut router = Self::with_container_filter(Some(std::any::TypeId::of::<C>()));
+        router.container = Some(container);
+        router.wire_components = wire_components;
+        router
+    }
+
+    fn with_container_filter(filter: Option<std::any::TypeId>) -> Self {
         let enable_lifecycle_logs = init_from_env();
 
         AutoWire::boot_di_container();
@@ -63,12 +77,14 @@ impl Router {
             role_inheritance: Arc::new(HashMap::new()),
             enable_lifecycle_logs,
             secret_key,
+            container: None,
+            wire_components: Arc::new(HashMap::new()),
         };
 
         router.event_bus.auto_discover();
 
         // Register auto routes
-        router.register_auto_routes();
+        router.register_auto_routes(filter);
 
         // Build chains declared with #[security_chain]
         router.register_security_chains();
@@ -86,6 +102,10 @@ impl Router {
         router.register_mcp_routes();
 
         router
+    }
+
+    pub fn new() -> Self {
+        Self::with_container_filter(None)
     }
 
     pub fn debug_dump_tree(&self) {
