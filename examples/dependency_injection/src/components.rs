@@ -1,13 +1,18 @@
-use gritshield::{component, mark_injectable, GritComponent};
+use gritshield::{component, prebuilt, GritComponent};
 use std::sync::Arc;
-
-// Module scope: this macro expands to an impl.
-mark_injectable!(AppConfig);
 
 #[derive(Clone)]
 pub struct AppConfig {
     pub currency: String,
     pub max_amount_cents: i64,
+}
+
+#[prebuilt]
+fn app_config() -> AppConfig {
+    AppConfig {
+        currency: "EUR".to_string(),
+        max_amount_cents: 100_000,
+    }
 }
 
 pub struct DatabasePool {

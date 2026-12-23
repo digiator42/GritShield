@@ -24,18 +24,7 @@ mod services;
 mod tests;
 
 fn auto_wire() {
-    // provide!(PaymentService, PaymentService::new("Api key....".to_string()));
-    // 1. Setup local environment configurations, preferred to get it from env
-    let redis_url = "redis://127.0.0.1:6379/";
-
-    // 2. Instantiate your asynchronous Redis service
-    let redis_service = RedisService::new(redis_url).unwrap();
-
-    // use provider!,
-    inject!(RedisService, redis_service);
-
     AutoWire::boot_di_container();
-    // AutoWire::controller::<InvoiceController>();
 }
 
 // 1. Define Dependencies

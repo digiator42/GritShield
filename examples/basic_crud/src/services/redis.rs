@@ -1,19 +1,21 @@
-use gritshield::{component, mark_injectable};
+use gritshield::prebuilt;
 use redis::aio::ConnectionManager;
 use redis::AsyncCommands;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
 
-mark_injectable!(RedisService);
-
 #[derive(Clone)]
 pub struct RedisService {
     client: redis::Client,
-    // We use a thread-safe OnceCell to initialize the connection manager lazily
     manager: Arc<OnceCell<ConnectionManager>>,
 }
 
+#[prebuilt]
 impl RedisService {
+    pub fn build() -> Result<Self, redis::RedisError> {
+        Self::new("redis://127.0.0.1:6379/")
+    }
+
     /// Create a new Redis client instance. This is INSTANT and does NOT make network calls.
     pub fn new(redis_url: &str) -> Result<Self, redis::RedisError> {
         let client = redis::Client::open(redis_url)?;

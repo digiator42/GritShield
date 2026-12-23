@@ -82,9 +82,6 @@ pub fn expand_component(input: ItemImpl) -> TokenStream {
         // Keep the original impl block untouched
         #input
 
-        // Mark as runtime injectable for inventory/dynamic container management
-        impl ::gritshield::core::ioc::RuntimeInjectable for #self_ty {}
-
         // Submit an automated registration hook to execute at runtime boot phase
         ::gritshield::inventory::submit! {
             ::gritshield::core::ioc::AutoRegisterHook {
@@ -149,7 +146,7 @@ pub fn expand_grit_component(input: DeriveInput) -> TokenStream {
                 // Check if field is marked #[grit(skip)] or #[component(skip)]
                 if is_field_skipped(&f.attrs) {
                     dynamic_resolutions.push(quote! {
-                        #field_name: unsafe { std::mem::zeroed() }
+                        #field_name: <#field_type as ::gritshield::core::ioc::GritSkippable>::skipped()
                     });
                     continue;
                 }
@@ -196,8 +193,6 @@ pub fn expand_grit_component(input: DeriveInput) -> TokenStream {
     );
 
     let expanded = quote! {
-        impl ::gritshield::core::ioc::RuntimeInjectable for #name {}
-
         impl ::gritshield::core::ioc::Injectable for #name {
             fn resolve_new(container: &::gritshield::core::ioc::GritContainer) -> Self {
                 Self {
@@ -260,23 +255,29 @@ pub fn expand_wire_container(input: DeriveInput) -> TokenStream {
     };
 
     for field in fields {
+        if is_field_skipped(&field.attrs) {
+            continue;
+        }
+
         let field_name = field.ident.unwrap();
         let field_type = &field.ty;
         let (is_arc, inner_type) = unwrap_arc_type(field_type);
 
-        if !is_arc {
-            return syn::Error::new_spanned(
-                field_type,
-                "WireContainer fields must be Arc<T> so HasComponent<T> can return a shared handle.",
-            )
-            .to_compile_error()
-            .into();
-        }
+        let body = if is_arc {
+            quote! { self.#field_name.clone() }
+        } else {
+            quote! { std::sync::Arc::new(self.#field_name.clone()) }
+        };
+        let clone_bound = if is_arc {
+            quote! {}
+        } else {
+            quote! { where #inner_type: ::std::clone::Clone }
+        };
 
         trait_impls.push(quote! {
-            impl ::gritshield::core::ioc::HasComponent<#inner_type> for #name {
+            impl ::gritshield::core::ioc::HasComponent<#inner_type> for #name #clone_bound {
                 fn get_component(&self) -> std::sync::Arc<#inner_type> {
-                    self.#field_name.clone()
+                    #body
                 }
             }
         });

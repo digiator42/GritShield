@@ -31,6 +31,7 @@ pub use gritshield_macros::event;
 pub use gritshield_macros::intercept;
 pub use gritshield_macros::job;
 pub use gritshield_macros::launch;
+pub use gritshield_macros::prebuilt;
 pub use gritshield_macros::security_chain;
 pub use gritshield_macros::transactional;
 #[cfg(feature = "admin")]

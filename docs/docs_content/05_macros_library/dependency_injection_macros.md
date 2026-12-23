@@ -1,10 +1,17 @@
 Dependency Injection (IoC) System
 
-GritShield ships two DI engines that share no machinery. **Paradigm A** discovers
-and builds a container at boot, the way Spring's `@Autowired` does, and costs one
-`TypeId` lookup per injected value. **Paradigm B** resolves everything in `main`,
-has no runtime cost at all, and turns a missing dependency into a compiler error.
-Pick one, or run both in the same binary - `examples/dependency_injection` does.
+GritShield has two ways to declare dependencies. **Paradigm A** (dynamic) discovers
+components via `inventory` at boot, builds them lazily through factories in
+`CONTEXT`, and costs one `TypeId` lookup per injected value. **Paradigm B** (strict)
+declares one typed `WireContainer` struct whose fields are turned into
+`HasComponent<T>` trait impls, so rustc proves the graph at compile time.
+
+Both feed the same handler injection syntax: a handler simply declares `Arc<T>` or
+`T: Clone` parameters. Naming a container (`container = AppContainer`) enforces a
+compile-time `HasComponent<T>` bound on that handler; leaving it out falls back to
+a runtime lookup across the compile-time container and `CONTEXT`. The two paradigms
+can be mixed in one binary — `examples/dependency_injection` and
+`examples/DI_compile_time` show both.
 
 ## **Paradigm A:**
 
@@ -113,205 +120,181 @@ impl OrderController {
 
 ### Skipping Dependency Injection
 
-In some cases, you may want to bypass the container check for specific fields that are managed by other services or third-party libraries. You can use the `#[grit(skip)]` attribute to ignore fields during dependency injection validation at boot time.
-
-**⚠️ Best Practice:** Only use `#[grit(skip)]` for component fields that are explicitly managed by external services. Using it inappropriately can lead to runtime errors if the skipped field is not properly initialized.
+`#[grit(skip)]` (also `#[component(skip)]`) removes a field from the DI graph. It initializes the field with `<T as GritSkippable>::skipped()`, implemented for `Option<T>` (`None`) and `MaybeUninit<T>` (uninitialized). Any other type is a compile error.
 
 ```rust
 #[derive(Clone, GritComponent)]
 pub struct RedisService {
     #[grit(skip)]
-    client: redis::Client,
-    #[grit(skip)]
-    manager: Arc<OnceCell<ConnectionManager>>,
+    pub client: Option<redis::Client>,
 }
 ```
 
-In this example, the `client` and `manager` fields are managed by the Redis service itself and don't need to be injected through the DI container. The `#[grit(skip)]` attribute keeps them out of the container's graph, so they neither appear as dependencies nor have to be resolvable.
-
-**⚠️ Sharp edge:** a skipped field is not *left alone*, it is **zero-initialized**. The derive expands `#[grit(skip)]` to `unsafe { std::mem::zeroed() }`, which is only correct when the zero value already means "nothing here" - an `Option<Client>`, or a `MaybeUninit` wrapper you fill in yourself right after `wire()`. `redis::Client` has no such zero value, so the type above relies on being overwritten before first use. For any other non-`Option` field, `#[grit(skip)]` is the wrong tool.
+For third-party clients, prefer registering the real value with `inject!(redis::Client, client)` over skipping.
 
 ### Explicit Registration
 
-When registering components that can not be annotated with `#[derive(GritComponent)]` (such as raw third-party clients, or environment configuration parameters), the runtime injection capability is split into two straightforward parts:
-
-#### 1. `mark_injectable!` (Module Scope)
-
-To comply with Rust's strict local definition traits rules and eliminate compilation warnings, you must authorize a type for dynamic injection at the **module level root scope** (outside of function boundaries):
+`#[prebuilt]` is the declarative replacement for `inject!`: annotate a zero-arg builder function or an `impl` with `build()`/`new()`, and it publishes the graph entry and registers the constructed value into `CONTEXT` at startup — no call in `main` needed. Sync or `async`, plain value or `Result<T, E>` are supported.
 
 ```rust
-// at your file or module root level scope
-mark_injectable!(RedisService);
-mark_injectable!(AppConfig);
+#[prebuilt]
+fn redis_client() -> Result<redis::Client, redis::RedisError> {
+    redis::Client::open("redis://127.0.0.1:6379/")
+}
 ```
 
-#### 2. `inject!` (Execution Scope)
-
-Once a type is explicitly marked, instantiate it and store it directly inside the active global runtime environment using `inject!`. This can safely happen inside initialization blocks or async setup routines:
+`inject!(T, value)` remains available for imperative registration inside `main` (before `Router::new()`). `mark_injectable!` is a compatibility no-op.
 
 ```rust
 async fn auto_wire() {
     let redis_url = "redis://127.0.0.1:6379/";
-    let redis_service = RedisService::new(redis_url).unwrap();
-
-    // Safely submit the constructed instance into the container pool
-    inject!(RedisService, redis_service);
-
-    inject!(AppConfig, AppConfig {
-        max_connections: 100,
-        timeout_seconds: 30,
-    });
+    inject!(RedisService, RedisService::new(redis_url).unwrap());
+    inject!(AppConfig, AppConfig { max_connections: 100, timeout_seconds: 30 });
 }
 ```
 
-`inject!` must run **before** `Router::new()`, and not for the reason you would expect. `inventory::submit!` expands to a process constructor, so the *graph entry* for `AppConfig` is published before `main` even starts, and the graph check inside `Router::new()` would pass even with `inject!` further down the function. What is actually ordered is the *value*: the boot hooks resolve their dependencies while `Router::new()` runs. Move `inject!` below it and boot dies with
+`inject!` must run **before** `Router::new()`: `inventory::submit!` publishes the graph entry at process start, but the boot hooks inside `Router::new()` resolve the *value* at that point. Moving `inject!` below it fails with:
 
 ```text
 Critical Bootstrap DI Fault: Failed to resolve dependency 'AppConfig'
 required by component 'PaymentService'
 ```
 
-So: `mark_injectable!` at module scope, `inject!` above the router, and you never have to touch `main.rs` again when a new component joins the graph.
-
 ## **Paradigm B:**
 
-**Strict Compile-Time Safe** (The Rust Way)
+**Strict Container** (`HasComponent<T>` trait bounds)
 
-Paradigm B never touches the global runtime context. It is a second, entirely
-standalone way to build the same object graph, and the two can be mixed in one
-binary.
+**compile-time refers to the proof, not to every
+lookup.** When you name a container (`container = AppContainer`) or call
+`Type::wire(&container)`, rustc checks `C: StrictContainer + HasComponent<T>` for
+every dependency. Remove a field from the container and the build fails.
 
-### Define Components
+At runtime, a route still needs to find the container instance that `main`
+constructed, because macro-generated route wrappers are static functions with no
+access to `main`'s locals. `set_global()` stores it in `WIRE_CONTAINERS`, so a
+`container = C` route does one `TypeId` lookup for the container per request,
+then a statically dispatched `Arc::clone` for each dependency. A keyword-less
+route does one `TypeId` lookup per component. Only manual `Type::wire(&container)`
++ `.route(...)` avoids globals entirely.
 
-Your controller structure remains exactly the same! But for compile-time wiring you need to annotate the dependency with `#[derive(GritWire)]` macro.
+### 1. Declare the container
 
-```rust
-use std::sync::Arc;
-use crate::GritWire;
-use gritshield::routing::engine::RequestContext;
-use gritshield::http::response::Response;
-
-pub struct DatabasePool;
-pub struct PaymentService;
-
-#[derive(Clone, GritWire)]
-pub struct OrderController {
-    pub db: Arc<DatabasePool>,
-    pub config: AppConfig,
-}
-
-impl OrderController {
-    pub async fn checkout(&self, ctx: RequestContext) -> Response {
-        Response::ok("Compile-time safety verified!".to_string())
-    }
-}
-```
-
-Note the deliberate mix: `db` is an `Arc` and is moved out of the container, while
-`config` is a plain `AppConfig` and is **cloned** from the container's `Arc`. A
-controller may use either shape, and does not have to be consistent.
-
-### `WireContainer`
-
-You declare a concrete container struct holding your top-level dependencies. Add the `#[derive(WireContainer)]` macro to automatically compile the trait-bound structural proofs.
+`#[derive(WireContainer)]` emits `StrictContainer` and one
+`HasComponent<T>` impl per field. `Arc<T>` fields clone the shared handle; plain
+`T: Clone` fields are wrapped in a new `Arc` on each resolution, so prefer
+`Arc<T>` for shared state and plain fields for cheap value types.
+`#[grit(skip)]` excludes a field from the graph entirely.
 
 ```rust
-use gritshield::core::ioc::WireContainer;
+use gritshield::prelude::*;
+use gritshield::WireContainer;
 
 #[derive(Clone, WireContainer)]
 pub struct AppContainer {
     pub db: Arc<DatabasePool>,
     pub config: Arc<AppConfig>,
+    pub service: Arc<OrderService>,
 }
 ```
 
-**Every container field must be `Arc<T>`.** `HasComponent::get_component`
-returns `Arc<T>`, and the derive binds each field straight into that return
-type, so a bare `AppConfig` field fails to compile. The workaround is not a
-plain field - it is to hold the `Arc` here and clone the value out in the
-controller, which is exactly what the example above does.
+Multiple container types can coexist — each gets its own global slot.
 
-### Mount & Ignite
+### 2. Register it once in `main`
 
-Manually assemble your structural graph. Use `.wire(&container)` to generate an immutable, thread-safe controller clone instance. Then pass it cleanly into your declarative `Router` using scoped futures.
+Call `set_global()` before launching. It registers the container and publishes
+its components for keyword-less resolution and `AutoWire::verify()`.
 
 ```rust
-use gritshield::routing::engine::{Router, HttpMethod};
-use gritshield::deps::futures::future::FutureExt;
-
-#[tokio::main]
+#[launch]
 async fn main() {
-    // Explicitly build the typed container
-    let container = AppContainer {
-        db: Arc::new(DatabasePool),
-        config: Arc::new(AppConfig::from_env()),
-    };
+    let db = Arc::new(DatabasePool::connect("postgres://localhost/orders").await.unwrap());
+    let config = Arc::new(AppConfig::from_env());
+    let service = Arc::new(OrderService::new(db.clone()));
 
-    // Safely wire the controller.
-    // This will FAIL to compile if AppContainer misses `db` or `config`!
-    let order_controller = OrderController::wire(&container);
+    Arc::new(AppContainer { db, config, service }).set_global();
 
-    // Explicitly mount routes using standard clone-capture closures
-    let router = Router::new()
-        .route((
-            "/api/orders/checkout",
-            HttpMethod::GET,
-            move |ctx: RequestContext| {
-                let oc = order_controller.clone();
-                async move { oc.checkout(ctx).await }.boxed()
-            }
-        ));
-
-    // Ignite
-    ignite("127.0.0.1", "8080", router).await;
+    Shield::build().launch();
 }
 ```
 
-The closure is the entire ownership story: `wire()` returns an `Arc`, and each
-request gets a clone of it. Nothing is discovered automatically, so a new
-controller is one extra `.route(...)` line - the trade for never having written
-a `use` for the container.
+### 3. Strict routes — `container = C`
+
+Name the container on a handler or controller to get a compile-time
+`HasComponent<T>` proof. Injected parameters can be `Arc<T>` or `T: Clone`;
+only `RequestContext` is passed by the router.
+
+```rust
+#[get("/health", container = AppContainer)]
+async fn health(config: AppConfig) -> Response {
+    Response::ok(format!("{} is healthy", config.app_name))
+}
+
+#[controller("/api", container = AppContainer)]
+impl OrderController {
+    #[get("/orders/:id")]
+    async fn get_order(&self, ctx: RequestContext, service: Arc<OrderService>) -> Response {
+        let id = ctx.param("id").unwrap_or("0").parse::<u64>().unwrap_or(0);
+        Response::ok(service.checkout(id))
+    }
+}
+```
+
+For a controller with `&self`, the struct derives `#[derive(GritWire)]` so
+`Self::wire(&C::get_global())` builds it from `C`'s fields with rustc-checked
+bounds. For parameter-only injection, `GritWire` is not needed.
+
+If `OrderService` is missing from `AppContainer`, compilation fails:
+
+```text
+error[E0277]: the trait bound `AppContainer: HasComponent<OrderService>` is not satisfied
+```
+
+### 4. Falling back to runtime (no `container = C`)
+
+Omit the keyword and the handler resolves injected parameters automatically:
+
+```rust
+#[get("/new")]
+async fn new_route(service: Arc<OrderService>) -> Response {
+    Response::ok(service.checkout(0))
+}
+```
+
+Resolution order is `wire_resolve::<T>()` (components registered by
+`set_global()`) then `CONTEXT.resolve::<T>()` (Paradigm A / `#[prebuilt]`). This
+is a **runtime `TypeId` lookup** with no handler-site `HasComponent<T>` bound:
+`WireContainer` proved its own fields at derive time, and `AutoWire::verify()`
+checks every handler's `DependencyEdge` at boot, so a missing dependency fails
+at boot or first request rather than at compile time.
+
+| Mode | Proof | Dispatch | Wiring in `main` |
+|---|---|---|---|
+| `container = C` | rustc `HasComponent<T>` | 1 container lookup + static `Arc::clone` | `set_global()` |
+| Keyword-less | boot `AutoWire::verify()` | `TypeId` lookup, then `CONTEXT` fallback | `set_global()` |
+| `Type::wire(&container)` + `.route(...)` | rustc `HasComponent<T>` | static, no global lookup | manual routes |
 
 ## What Happens When a Dependency is Missing?
 
-### In Paradigm A (Dynamic)
+### Paradigm A (dynamic)
 
-It depends on *where* the gap is, and only one of the three cases waits for
-runtime.
-
-**A handler parameter whose type was never made injectable** never reaches the
-container - it is a compile error, because the route macro asserts
-`RuntimeInjectable` for every injected parameter:
+Verification happens inside `Router::new()` (you never call
+`boot_di_container` yourself), before any connection is accepted. Every missing
+edge is reported at once:
 
 ```text
-error[E0277]: the trait bound `InvoiceService: RuntimeInjectable` is not satisfied
-```
-
-**A component whose dependency has no provider at all** is the case that defers
-to boot. Verification happens inside `Router::new()` (you never call
-`boot_di_container` yourself), before any connection is accepted, and every
-missing edge is reported in one panic instead of one at a time:
-
-```text
-thread 'main' panicked at src/core/ioc.rs:169:13:
 GritShield DI graph is incomplete (2 missing dependencies):
-  - 'InvoiceService' requires 'DatabasePool', but nothing registered that type. Add #[component] / #[derive(GritComponent)] to it, or register it explicitly with inject!(DatabasePool, ...).
-  - 'PaymentService' requires 'DatabasePool', but nothing registered that type. Add #[component] / #[derive(GritComponent)] to it, or register it explicitly with inject!(DatabasePool, ...).
+  - 'InvoiceService' requires 'DatabasePool', but nothing registered that type. Add #[component] / #[derive(GritComponent)] to it, or register it explicitly with #[prebuilt].
+  - 'PaymentService' requires 'DatabasePool', but nothing registered that type.
 ```
 
-### In Paradigm B (Compile-Time):
+A handler parameter whose type was never registered fails at boot (`verify()`)
+or on first request (`CONTEXT.resolve()` panic).
 
-If you remove `db: Arc<DatabasePool>` from `AppContainer`, **your code will refuse to compile entirely**. The compiler checks the generic bounds on `wire` and throws a clear error message, with the container named as the thing that is wrong:
+### Paradigm B (strict)
 
-```text
-error[E0277]: the trait bound `AppContainer: HasComponent<DatabasePool>` is not satisfied
-  --> src/strict.rs:69:45
-   |
-69 |     let checkout = CheckoutController::wire(&container);
-   |                    ^^^^^^^^^^ unsatisfied trait bound
-   |
-   = help: the trait `HasComponent<DatabasePool>` is not implemented for `AppContainer`
-```
+With `container = C` or `Type::wire(&container)`, a missing field is a **hard
+compile error** naming `HasComponent<T>`. With keyword-less routes, the same
+missing type is caught at boot by `AutoWire::verify()` instead.
 
 ## Runnable Example
 

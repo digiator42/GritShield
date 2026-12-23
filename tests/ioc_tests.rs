@@ -82,6 +82,36 @@ pub struct GlobalTestContainer {
     pub db: Arc<MockDatabase>,
 }
 
+#[derive(Clone)]
+pub struct PrebuiltDb {
+    pub url: String,
+}
+
+#[gritshield::prebuilt]
+fn build_prebuilt_db() -> PrebuiltDb {
+    PrebuiltDb { url: "prebuilt://ready".into() }
+}
+
+#[derive(Clone)]
+pub struct SkipDb {
+    pub url: String,
+}
+
+#[derive(Clone, GritComponent)]
+pub struct SkippedService {
+    pub db: Arc<SkipDb>,
+    #[grit(skip)]
+    pub cache: Option<String>,
+}
+
+#[derive(Clone, WireContainer)]
+pub struct PlainFieldContainer {
+    pub db: Arc<MockDatabase>,
+    pub name: String,
+    #[grit(skip)]
+    pub external: Option<Vec<u8>>,
+}
+
 #[test]
 fn test_wire_container_global_and_marker() {
     fn assert_wire_injectable<T: gritshield::core::ioc::GritWireInjectable>() {}
@@ -95,6 +125,31 @@ fn test_wire_container_global_and_marker() {
     let global = GlobalTestContainer::get_global();
     let db = <GlobalTestContainer as gritshield::core::ioc::HasComponent<MockDatabase>>::get_component(&global);
     assert_eq!(db.url, "global");
+}
+
+#[test]
+fn test_prebuilt_registers_at_startup() {
+    let db = gritshield::core::ioc::CONTEXT.resolve::<PrebuiltDb>().unwrap();
+    assert_eq!(db.url, "prebuilt://ready");
+}
+
+#[test]
+fn test_plain_wire_container_fields_and_skip() {
+    let container = PlainFieldContainer {
+        db: Arc::new(MockDatabase { url: "plain".into() }),
+        name: "wired".into(),
+        external: Some(vec![1, 2, 3]),
+    };
+    let db = <PlainFieldContainer as gritshield::core::ioc::HasComponent<MockDatabase>>::get_component(&container);
+    let name = <PlainFieldContainer as gritshield::core::ioc::HasComponent<String>>::get_component(&container);
+    assert_eq!(db.url, "plain");
+    assert_eq!(*name, "wired");
+
+    gritshield::inject!(SkipDb, SkipDb { url: "skipped".into() });
+    AutoWire::boot_di_container();
+    let resolved = gritshield::core::ioc::CONTEXT.resolve::<SkippedService>().unwrap();
+    assert_eq!(resolved.db.url, "skipped");
+    assert_eq!(resolved.cache, None);
 }
 
 #[cfg(test)]

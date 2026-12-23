@@ -12,7 +12,10 @@ pub trait Injectable: Sized + 'static {
 }
 
 /// Marker trait indicating a type can be implicitly pulled out of the global dynamic `CONTEXT`.
+/// Registration is now proven by `AutoWire::verify()` and `CONTEXT.resolve()`, so all types satisfy it.
 pub trait RuntimeInjectable {}
+
+impl<T> RuntimeInjectable for T {}
 
 // A function pointer type that takes the container reference and yields an Arc trait object
 pub type ComponentFactory = fn(&GritContainer) -> Arc<dyn Any + Send + Sync>;
@@ -357,26 +360,34 @@ impl AutoWire {
     }
 }
 
-/// Pair this with `inject!` once per type — this handles the compile-time bound,
-/// `inject!` handles the runtime registration, and they don't have to happen in the
-/// same place or at the same time.
-///
-/// ```ignore
-/// // in redis.rs, at module scope, right after `struct RedisService`:
-/// gritshield::mark_injectable!(RedisService);
-/// ```
-#[macro_export]
-macro_rules! mark_injectable {
-    ($ty:ty) => {
-        impl $crate::core::ioc::RuntimeInjectable for $ty {}
-    };
+/// Safe placeholder produced for a field skipped with `#[grit(skip)]`.
+/// Only zero-cost/empty types implement this, so skipping never creates an
+/// invalid value.
+pub trait GritSkippable: Sized {
+    fn skipped() -> Self;
 }
 
-/// Registers a runtime-constructed value into the DI container, Safe to call from anywhere,
-/// including inside a function.
-/// This does **not** by itself satisfy a `RuntimeInjectable` bound on `$ty` — call
-/// `mark_injectable!($ty)` once at module scope for that. Forgetting it means `$ty`
-/// registers fine at runtime but any handler that injects it will fail to compile,
+impl<T> GritSkippable for Option<T> {
+    fn skipped() -> Self {
+        None
+    }
+}
+
+impl<T> GritSkippable for std::mem::MaybeUninit<T> {
+    fn skipped() -> Self {
+        std::mem::MaybeUninit::uninit()
+    }
+}
+
+/// Retained for compatibility. `inject!` now emits `RuntimeInjectable` itself,
+/// so calling this is no longer necessary.
+#[macro_export]
+macro_rules! mark_injectable {
+    ($ty:ty) => {};
+}
+
+/// Marks `$ty` as injectable and registers a runtime-constructed value in one
+/// place. Call before `Router::new()`.
 ///
 /// ```ignore
 /// let redis_url = std::env::var("REDIS_URL").unwrap();

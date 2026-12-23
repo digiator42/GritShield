@@ -15,69 +15,78 @@ In this paradigm, GritShield handles the plumbing behind the scenes using dynami
 - Refer to usage [Macro Library](/GritShield/docs/04_macros_library/dependency_injection_macros.html#paradigm-a)
 - The boot happens inside `Router::new()`, not in a call you make: it verifies the
   whole graph and reports **every** missing edge at once, before a connection is
-  accepted. A handler parameter that was never made injectable is caught earlier
-  still - by the compiler, since the route macro asserts `RuntimeInjectable`.
-- Values you already hold are registered with `mark_injectable!(T)` at module
-  scope plus `inject!(T, value)` before `Router::new()`.
+  accepted.
+- Values you already hold are registered in one call: `inject!(T, value)` before
+  `Router::new()`. `mark_injectable!` is kept as a no-op for compatibility.
 
-## Paradigm B: The Strict Compile-Time Pathway
+## Paradigm B: The Strict Container Pathway
 
-If you want absolute architectural control with **zero runtime overhead** and **100% type safety**, you can entirely bypass the background reflection magic. By declaring an application container and explicit route handlers, any missing dependency becomes a **hard compiler error**.
+Paradigm B replaces boot-time discovery with a single typed `WireContainer` struct
+whose fields become `HasComponent<T>` trait impls. Name that container on a route
+(`container = AppContainer`) and rustc proves every injected dependency at compile
+time; omit it and the handler falls back to runtime resolution.
 
+**Be precise about "compile-time":** the *proof* is compile-time (`HasComponent<T>`
+bounds checked by rustc); *dispatch* still goes through a global once per request.
+`set_global()` stores the container in `WIRE_CONTAINERS`, so `container = C` does
+one `TypeId` lookup to fetch it, then a static `Arc::clone` per dependency.
+Keyword-less handlers do a `TypeId` lookup per component and then try runtime
+`CONTEXT`. Only manual `Type::wire(&container)` + `.route(...)` has zero global
+lookups.
 
-- With compile time wire, it solves the "Boilerplate Explosion", Imagine an application with 30 components (Database, Redis, EmailService, Logger, AuthService, OrderRepository, ProductRepository, OrderController, UserController, etc.).
+```rust
+use gritshield::prelude::*;
+use gritshield::WireContainer;
 
-- Without `WireContainer`, your `main.rs` manual construction file becomes a massive, ordered mess where you have to manually pass every single nested field down a deeply nested tree:
+#[derive(Clone, WireContainer)]
+struct AppContainer {
+    db: Arc<DatabasePool>,
+    config: Arc<AppConfig>,
+    service: Arc<OrderService>,
+}
 
-    ```rust
-    // Without WireContainer, you have to manage the ordering and nesting manually:
-    let logger = Arc::new(Logger::new());
-    let db = Arc::new(DatabasePool::new(logger.clone()));
-    let redis = Arc::new(RedisService::new());
-    let email = Arc::new(EmailService::new(logger.clone()));
-    let order_repo = Arc::new(OrderRepository::new(db.clone(), logger.clone()));
-    let payment = Arc::new(PaymentService::new(redis.clone()));
-    ```
+#[get("/health", container = AppContainer)]
+async fn health(config: AppConfig) -> Response {
+    Response::ok(config.app_name)
+}
 
-    ```rust
-    // Boilerplate: You have to explicitly type out every field for every controller
-    let order_controller = Arc::new(OrderController {
-        db: db.clone(),
-        ps: payment.clone(),
-        logger: logger.clone(),
-        repo: order_repo.clone(),
-    });
-    ```
+#[get("/new")]
+async fn new_route(service: Arc<OrderService>) -> Response {
+    Response::ok("from wire_resolve or CONTEXT")
+}
 
-    With `WireContainer`, the construction is completely flat. You instantiate your dependencies once into a single struct, and the macro handles the structural binding boilerplate automatically:
+#[launch]
+async fn main() {
+    let db = Arc::new(DatabasePool::connect("postgres://localhost/orders").await.unwrap());
+    let config = Arc::new(AppConfig::from_env());
+    let service = Arc::new(OrderService::new(db.clone()));
+    Arc::new(AppContainer { db, config, service }).set_global();
+    Shield::build().launch();
+}
+```
 
-    ```rust
-    let container = AppContainer { db, redis, logger, email, order_repo, payment };
+- `Arc<T>` fields are moved out as shared handles; plain `T: Clone` fields are
+  cloned from the container's `Arc`. `#[grit(skip)]` excludes a non-DI field.
+- Multiple container types can be registered; each route picks one with
+  `container = C` (a type or path).
+- Strict routes (`container = C`) fail to compile on a missing `HasComponent<T>`.
+  Keyword-less routes are checked at boot by `AutoWire::verify()` and fall back
+  to runtime DI (`#[component]`, `#[derive(GritComponent)]`, `#[prebuilt]`).
 
-    // Automatically knows what fields OrderController needs and pulls them from the container
-    let order_controller = OrderController::wire(&container);
-    let user_controller = UserController::wire(&container);
-    ```
-
-- Every **container** field must be an `Arc<T>`, since that is what
-  `HasComponent::get_component` returns. A wired controller may mix `Arc` fields
-  (moved out) with plain cloneable fields (cloned out of the container's `Arc`).
-
-## Runnable Example
+## Runnable Examples
 
 ```bash
 cargo run --manifest-path examples/dependency_injection/Cargo.toml
+cargo run --manifest-path examples/DI_compile_time/Cargo.toml
 ```
 
-| | Paradigm A | Paradigm B |
-|---|---|---|
-| You write | `#[component]` / `#[derive(GritComponent)]` | `#[derive(WireContainer)]` + `#[derive(GritWire)]` |
-| Wiring happens | at boot, inside `Router::new()` | in `main`, when you call `wire()` |
-| Missing dependency | compile error for handler params, boot panic for component edges | compile error, always |
-| Adding a controller | unchanged | one `.route(...)` line by hand |
-| Per-request cost | one `TypeId` lookup per injected parameter | none |
+| | Paradigm A (dynamic) | Paradigm B (`container = C`) | Paradigm B (keyword-less) |
+|---|---|---|---|
+| You write | `#[component]` / `#[derive(GritComponent)]` / `#[prebuilt]` | `#[derive(WireContainer)]` + `container = C` | `#[derive(WireContainer)]` + `set_global()` |
+| Wiring happens | at boot, inside `Router::new()` | `set_global()` in `main` | `set_global()` in `main` |
+| Missing dependency | boot `verify()` panic / runtime panic | compile error | boot `verify()` panic / runtime panic |
+| Adding a handler | unchanged | unchanged | unchanged |
+| Per-request cost | one `TypeId` lookup per injected parameter | one container lookup + static `Arc::clone` | one `TypeId` lookup per component (+ `CONTEXT` fallback) |
 
-The example also serves the container's own view of your application as Mermaid at
-`GET /api/billing/graph` - including handler edges, the same inventory that feeds
-the admin panel's topology view. `AutoWire::export_dot()` gives you the Graphviz
-equivalent.
+`examples/dependency_injection` also serves its graph as Mermaid at
+`GET /api/billing/graph` (`AutoWire::export_dot()` gives Graphviz).

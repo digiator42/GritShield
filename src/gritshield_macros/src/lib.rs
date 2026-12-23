@@ -62,7 +62,7 @@ pub fn derive_grit_wire(input: TokenStream) -> TokenStream {
         .into()
 }
 
-#[proc_macro_derive(WireContainer)]
+#[proc_macro_derive(WireContainer, attributes(grit, component))]
 pub fn derive_wire_container(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as DeriveInput);
     ioc::component::expand_wire_container(input).into()
@@ -110,6 +110,14 @@ pub fn action(attr: TokenStream, item: TokenStream) -> TokenStream {
 pub fn component(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let input_impl = parse_macro_input!(item as ItemImpl);
     ioc::component::expand_component(input_impl)
+}
+
+#[proc_macro_attribute]
+pub fn prebuilt(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    match ioc::prebuilt::expand_prebuilt(item.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
 }
 
 // ==========================================

@@ -55,15 +55,12 @@ instance is shared by the whole process.
 
 ### Step 3: Instantiate and Register in Your Setup Bootstrapper
 
-`mark_injectable!` must be at module scope. `inject!` must run **before**
-`Router::new()` (boot hooks resolve dependencies while the router is built).
-`new()` is async, so await it first.
+`inject!` must run **before** `Router::new()` (boot hooks resolve dependencies
+while the router is built). `new()` is async, so await it first.
 
 ```rust
-use gritshield::{inject, mark_injectable};
+use gritshield::inject;
 use your_crate::services::RedisService;
-
-mark_injectable!(RedisService);
 
 #[tokio::main]
 async fn main() {
