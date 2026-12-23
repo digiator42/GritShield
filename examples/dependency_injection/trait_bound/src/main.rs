@@ -66,6 +66,7 @@ impl OrderService {
     }
 }
 
+// Here you define you dependencies container, annotate it with WireContainer, you could define multiple containers
 #[derive(Clone, WireContainer)]
 pub struct AppContainer {
     pub db: Arc<DatabasePool>,
@@ -74,6 +75,8 @@ pub struct AppContainer {
     pub service: Arc<OrderService>,
 }
 
+// Then call the container that holds you deps, 
+// AppContainer's fields now can be injected individually
 #[get("/health", container = AppContainer)]
 async fn health(config: AppConfig) -> Response {
     Response::json(HttpStatus::Ok, &format!("{} is healthy", config.app_name))
@@ -99,18 +102,17 @@ impl OrderController {
     }
 }
 
-#[get("/new")]
-async fn new_route(service: Arc<OrderService>) -> Response {
-    Response::ok(service.checkout(0))
-}
-
 #[launch]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+
+    // The extra trait bounds here to check whether AppContainer has a component
+    // and you are responsible for their initialzation
     let db = Arc::new(DatabasePool::connect("postgres://localhost/orders").await?);
     let config = Arc::new(AppConfig::from_env());
     let repo = Arc::new(OrderRepository::new(db.clone()));
     let service = Arc::new(OrderService::new(repo.clone(), (*config).clone()));
 
+    // All container that holds your deps, has to be set glopally, in order to set them in WIRE_CONTAINERS map
     Arc::new(AppContainer {
         db,
         config,

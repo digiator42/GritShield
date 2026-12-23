@@ -92,17 +92,9 @@ impl DatabasePool {
     pub fn new() -> Self { Self }
 }
 
-#[derive(Clone, GritComponent)]
-pub struct UserController {
-    pub db: Arc<DatabasePool>,
-}
-
-#[controller("/api/users")]
-impl UserController {
-    #[get("/")]
-    async fn list(&self) -> &'static str {
-        "users"
-    }
+#[get("/")]
+async fn list(pool: DatabasePool) -> &'static str {
+    "users"
 }
 ```
 Docs: [Dependency injection macros](https://digiator42.github.io/GritShield/docs/05_macros_library/dependency_injection_macros.html)

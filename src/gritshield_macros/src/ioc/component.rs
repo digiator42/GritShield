@@ -31,14 +31,14 @@ pub fn expand_component(input: ItemImpl) -> TokenStream {
                             let (is_arc, inner_type) = unwrap_arc_type(&arg_type);
 
                             dependency_resolutions.push(quote! {
-                                let #arg_name = ::gritshield::core::ioc::CONTEXT.resolve::<#inner_type>().expect(
+                                let #arg_name = c.resolve::<#inner_type>().expect(
                                     std::concat!(
                                         "Critical Bootstrap DI Fault: Failed to resolve dependency '",
                                         std::stringify!(#inner_type),
                                         "' required by component '",
                                         std::stringify!(#self_ty),
                                         "'",
-                                        ", use AutoWire::component() to register it"
+                                        ", use #[prebuilt] or inject! to register it"
                                     )
                                 );
                             });
@@ -82,19 +82,16 @@ pub fn expand_component(input: ItemImpl) -> TokenStream {
         // Keep the original impl block untouched
         #input
 
-        // Submit an automated registration hook to execute at runtime boot phase
+        // Register a lazy factory so dependencies resolve on demand, regardless
+        // of the order inventory hooks are collected by the linker.
         ::gritshield::inventory::submit! {
             ::gritshield::core::ioc::AutoRegisterHook {
                 name: std::stringify!(#self_ty),
                 register_fn: |container| {
-                    // Resolve all necessary constructor inputs out of CONTEXT
-                    #(#dependency_resolutions)*
-
-                    // Build the component instance via its native constructor
-                    let instance = #self_ty::#constructor_ident(#(#constructor_args),*);
-
-                    // Drop it safely directly into the registry container pool!
-                    ::gritshield::core::ioc::CONTEXT.register(instance);
+                    container.register_factory::<#self_ty>(|c| {
+                        #(#dependency_resolutions)*
+                        std::sync::Arc::new(#self_ty::#constructor_ident(#(#constructor_args),*))
+                    });
                 }
             }
         }

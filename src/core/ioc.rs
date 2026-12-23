@@ -219,7 +219,7 @@ impl AutoWire {
                 format!(
                     "  - '{}' requires '{}', but nothing registered that type. \
              Add #[component] / #[derive(GritComponent)] to it, or register it \
-             explicitly with inject!({}, ...).",
+             explicitly with #[prebuilt] / inject!({}, ...).",
                     edge.component.green(),
                     edge.requires.red(),
                     edge.requires.yellow(),
