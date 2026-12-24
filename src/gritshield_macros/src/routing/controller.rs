@@ -531,10 +531,14 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
                         controller.#fn_name(#(#dispatch_args),*)
                     }
                 } else {
-                    // No `container = C`: wire the controller from the router's
-                    // container with fallback to dynamic CONTEXT, via wire_from_ctx.
+                    // No `container = C`: prefer wire_from_ctx (DI-derived types),
+                    // fall back to Default::default() for stateless controllers.
                     quote! {
-                        let controller = #self_ty::wire_from_ctx(&ctx);
+                        let controller = {
+                            use ::gritshield::core::ioc::{ViaWire as _, ViaDefault as _};
+                            let __ctor = ::gritshield::core::ioc::ControllerCtor::<#self_ty>(::std::marker::PhantomData);
+                            (&__ctor).construct(&ctx)
+                        };
                         controller.#fn_name(#(#dispatch_args),*)
                     }
                 };

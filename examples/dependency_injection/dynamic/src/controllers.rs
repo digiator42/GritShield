@@ -1,17 +1,22 @@
-use crate::components::{InvoiceService, PaymentService};
+use crate::components::{InvoiceService, PaymentService, AppConfig};
 use gritshield::http::response::HttpStatus;
 use gritshield::prelude::*;
 use gritshield::routing::engine::ShieldResult;
+use gritshield::GritComponent;
 use serde_json::json;
 use std::sync::Arc;
 
-pub struct BillingController;
+#[derive(Clone, GritComponent)]
+pub struct BillingController {
+    config: Arc<AppConfig>,
+}
 
 #[controller("/api/billing")]
 impl BillingController {
     // Extra handler parameters are resolved from the DI container.
     #[post("/charge")]
     pub async fn charge(
+        &self,
         ctx: RequestContext,
         payments: Arc<PaymentService>,
     ) -> ShieldResult<Response> {
@@ -21,7 +26,7 @@ impl BillingController {
         match payments.charge(amount) {
             Ok(receipt) => Ok(Response::json(
                 HttpStatus::Created,
-                &json!({ "receipt": receipt }),
+                &json!({ "receipt": receipt, "url": self.config.currency}),
             )),
             Err(reason) => Ok(Response::json(
                 HttpStatus::UnprocessableEntity,

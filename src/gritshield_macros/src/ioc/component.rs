@@ -206,6 +206,15 @@ pub fn expand_grit_component(input: DeriveInput) -> TokenStream {
     );
 
     let expanded = quote! {
+        impl ::gritshield::core::ioc::GritWireInjectable for #name {
+            fn wire_from_ctx(ctx: &::gritshield::routing::engine::RequestContext) -> std::sync::Arc<Self> {
+                #(#ctx_bindings)*
+                std::sync::Arc::new(Self {
+                    #(#ctx_fields),*
+                })
+            }
+        }
+
         impl ::gritshield::core::ioc::Injectable for #name {
             fn resolve_new(container: &::gritshield::core::ioc::GritContainer) -> Self {
                 Self {
@@ -218,10 +227,7 @@ pub fn expand_grit_component(input: DeriveInput) -> TokenStream {
             /// Wires dependencies from the router's container, falling back to
             /// the dynamic runtime `CONTEXT` for anything not registered there.
             pub fn wire_from_ctx(ctx: &::gritshield::routing::engine::RequestContext) -> std::sync::Arc<Self> {
-                #(#ctx_bindings)*
-                std::sync::Arc::new(Self {
-                    #(#ctx_fields),*
-                })
+                <Self as ::gritshield::core::ioc::GritWireInjectable>::wire_from_ctx(ctx)
             }
         }
 
