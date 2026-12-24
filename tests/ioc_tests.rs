@@ -180,6 +180,28 @@ fn test_typed_router_isolates_containers() {
     assert!(all.root.children.contains_key("__strict_b"));
 }
 
+#[derive(Clone, GritWire)]
+pub struct CtxWiredController {
+    pub db: Arc<MockDatabase>,
+}
+
+#[test]
+fn test_wire_from_ctx_uses_router_then_context() {
+    use gritshield::routing::engine::{RequestContext, Router};
+
+    let container = Arc::new(GlobalTestContainer {
+        db: Arc::new(MockDatabase { url: "router".into() }),
+    });
+    let router = Router::with_container(container);
+
+    let mut ctx = RequestContext::new();
+    ctx.container = router.container.clone();
+    ctx.wire_components = router.wire_components.clone();
+
+    let wired = CtxWiredController::wire_from_ctx(&ctx);
+    assert_eq!(wired.db.url, "router");
+}
+
 #[test]
 fn test_prebuilt_registers_at_startup() {
     let db = gritshield::core::ioc::CONTEXT.resolve::<PrebuiltDb>().unwrap();

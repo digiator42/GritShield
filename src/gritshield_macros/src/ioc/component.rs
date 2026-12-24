@@ -111,7 +111,7 @@ pub fn expand_component(input: ItemImpl) -> TokenStream {
 }
 
 /// Helper to check if a field contains #[grit(skip)] or #[component(skip)]
-fn is_field_skipped(attrs: &[Attribute]) -> bool {
+pub(crate) fn is_field_skipped(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| {
         let is_target_attr = attr.path().is_ident("grit") || attr.path().is_ident("component");
         if !is_target_attr {
@@ -132,6 +132,8 @@ pub fn expand_grit_component(input: DeriveInput) -> TokenStream {
     let name = input.ident;
 
     let mut dynamic_resolutions = vec![];
+    let mut ctx_bindings = vec![];
+    let mut ctx_fields = vec![];
     let mut dependency_inner_types = vec![];
 
     if let Data::Struct(data) = input.data {
@@ -142,13 +144,25 @@ pub fn expand_grit_component(input: DeriveInput) -> TokenStream {
 
                 // Check if field is marked #[grit(skip)] or #[component(skip)]
                 if is_field_skipped(&f.attrs) {
-                    dynamic_resolutions.push(quote! {
+                    let skipped = quote! {
                         #field_name: <#field_type as ::gritshield::core::ioc::GritSkippable>::skipped()
-                    });
+                    };
+                    dynamic_resolutions.push(skipped.clone());
+                    ctx_fields.push(skipped);
                     continue;
                 }
 
                 let (is_arc, inner_type) = unwrap_arc_type(&field_type);
+
+                let ctx_binding = quote::format_ident!("__ctx_{}", field_name);
+                ctx_bindings.push(quote! {
+                    let #ctx_binding: ::std::sync::Arc<#inner_type> =
+                        ctx.wire_resolve::<#inner_type>()
+                            .or_else(|| ::gritshield::core::ioc::CONTEXT.resolve::<#inner_type>())
+                            .unwrap_or_else(|| panic!(
+                                std::concat!("Critical DI Fault: Dependency mapping initialization failed for component: '", std::stringify!(#inner_type), "'")
+                            ));
+                });
 
                 if is_arc {
                     dynamic_resolutions.push(quote! {
@@ -156,12 +170,14 @@ pub fn expand_grit_component(input: DeriveInput) -> TokenStream {
                             std::concat!("Critical DI Fault: Dependency mapping initialization failed for component: '", std::stringify!(#inner_type), "'")
                         )
                     });
+                    ctx_fields.push(quote! { #field_name: #ctx_binding });
                 } else {
                     dynamic_resolutions.push(quote! {
                         #field_name: (*container.resolve::<#inner_type>().expect(
                             std::concat!("Critical DI Fault: Dependency mapping initialization failed for component: '", std::stringify!(#inner_type), "'")
                         )).clone()
                     });
+                    ctx_fields.push(quote! { #field_name: (*#ctx_binding).clone() });
                 }
 
                 dependency_inner_types.push(inner_type);
@@ -195,6 +211,17 @@ pub fn expand_grit_component(input: DeriveInput) -> TokenStream {
                 Self {
                     #(#dynamic_resolutions),*
                 }
+            }
+        }
+
+        impl #name {
+            /// Wires dependencies from the router's container, falling back to
+            /// the dynamic runtime `CONTEXT` for anything not registered there.
+            pub fn wire_from_ctx(ctx: &::gritshield::routing::engine::RequestContext) -> std::sync::Arc<Self> {
+                #(#ctx_bindings)*
+                std::sync::Arc::new(Self {
+                    #(#ctx_fields),*
+                })
             }
         }
 

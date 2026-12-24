@@ -531,16 +531,10 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
                         controller.#fn_name(#(#dispatch_args),*)
                     }
                 } else {
-                    // Paradigm A: runtime container, unchanged.
-                    let missing_controller_msg = std::concat!(
-                        "GritShield Routing Fault: Structural Controller component '",
-                        std::stringify!(#self_ty),
-                        "' was not instantiated in the DI container."
-                    );
+                    // No `container = C`: wire the controller from the router's
+                    // container with fallback to dynamic CONTEXT, via wire_from_ctx.
                     quote! {
-                        let controller = ::gritshield::core::ioc::CONTEXT.resolve::<#self_ty>().expect(
-                            #missing_controller_msg
-                        );
+                        let controller = #self_ty::wire_from_ctx(&ctx);
                         controller.#fn_name(#(#dispatch_args),*)
                     }
                 };
@@ -558,9 +552,6 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
                 let edge_submissions: Vec<TokenStream> = if is_paradigm_b {
                     vec![]
                 } else {
-                    if has_self {
-                        dispatch_dependency_types.push((**self_ty).clone());
-                    }
                     dispatch_dependency_types
                         .iter()
                         .map(|dep_ty| {

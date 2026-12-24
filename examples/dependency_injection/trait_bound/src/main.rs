@@ -66,7 +66,7 @@ impl OrderService {
     }
 }
 
-// Here you define you dependencies container, annotate it with WireContainer, you could define multiple containers
+// Define a dependency container with `WireContainer`, multiple containers are supported.
 #[derive(Clone, WireContainer)]
 pub struct AppContainer {
     pub db: Arc<DatabasePool>,
@@ -75,7 +75,7 @@ pub struct AppContainer {
     pub service: Arc<OrderService>,
 }
 
-// Then call the container that holds you deps, 
+// Then call the container that holds your deps, 
 // AppContainer's fields now can be injected individually
 #[get("/health", container = AppContainer)]
 async fn health(config: AppConfig) -> Response {
@@ -87,17 +87,19 @@ pub struct OrderController {
     pub config: AppConfig,
 }
 
+// Without `container = AppContainer`, runtime DI is used and cannot resolve `self`
+// because `OrderController` is not registered in the runtime DI system.
 #[controller("/api", container = AppContainer)]
 impl OrderController {
     #[get("/orders/:id")]
-    async fn get_order(&self, ctx: RequestContext, service: Arc<OrderService>) -> Response {
+    async fn get_order(&self, ctx: RequestContext) -> Response {
         let id = ctx
             .param("id")
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(0);
         Response::json(
             HttpStatus::Ok,
-            &format!("[{}] {}", self.config.app_name, service.checkout(id)),
+            &format!("[{}]", self.config.app_name),
         )
     }
 }
@@ -105,8 +107,8 @@ impl OrderController {
 #[launch]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
-    // The extra trait bounds here to check whether AppContainer has a component
-    // and you are responsible for their initialzation
+    // Handler dependencies are checked against `AppContainer` at compile time.
+    // Initialize each dependency here.
     let db = Arc::new(DatabasePool::connect("postgres://localhost/orders").await?);
     let config = Arc::new(AppConfig::from_env());
     let repo = Arc::new(OrderRepository::new(db.clone()));
