@@ -138,11 +138,23 @@ impl CustomQuerySpec {
             );
         }
 
-        let from_table = tokens[from_idx.unwrap() + 1].to_string();
+        let select_idx = select_idx.unwrap();
+        let from_idx = from_idx.unwrap();
+        if select_idx >= from_idx {
+            return Err(
+                "Invalid structural syntax: SELECT must precede FROM.".to_string(),
+            );
+        }
+        let from_table = tokens
+            .get(from_idx + 1)
+            .ok_or_else(|| {
+                "Invalid structural syntax: FROM requires a table name.".to_string()
+            })?
+            .to_string();
         let mut select_columns = Vec::new();
 
         // Parse target columns
-        for i in (select_idx.unwrap() + 1)..from_idx.unwrap() {
+        for i in (select_idx + 1)..from_idx {
             let part = tokens[i];
             if part.contains('.') {
                 let chunks: Vec<&str> = part.split('.').collect();
@@ -155,26 +167,52 @@ impl CustomQuerySpec {
         // Extract dynamic joins if present
         let mut joins = Vec::new();
         if let Some(j_idx) = join_idx {
-            let on_idx = lc.iter().position(|t| t == "on");
-            if let Some(o_idx) = on_idx {
-                let target_table = tokens[j_idx + 1].to_string();
-                let left_side = tokens[o_idx + 1].split('.').collect::<Vec<&str>>();
-                let right_side = tokens[o_idx + 3].split('.').collect::<Vec<&str>>();
+            // The ON token must belong to this JOIN, not appear earlier in
+            // the query (e.g. as a selected column name).
+            let o_idx = (j_idx + 1..lc.len())
+                .find(|&i| lc[i] == "on")
+                .ok_or_else(|| "Invalid JOIN syntax: missing ON clause.".to_string())?;
+            let target_table = tokens
+                .get(j_idx + 1)
+                .ok_or_else(|| "Invalid JOIN syntax: missing target table.".to_string())?
+                .to_string();
+            let left_token = tokens
+                .get(o_idx + 1)
+                .ok_or_else(|| "Invalid JOIN syntax: missing ON left operand.".to_string())?;
+            let right_token = tokens
+                .get(o_idx + 3)
+                .ok_or_else(|| "Invalid JOIN syntax: missing ON right operand.".to_string())?;
+            let qualified = |token: &str| -> Result<(String, String), String> {
+                let mut parts = token.split('.');
+                let table = parts.next().unwrap_or("");
+                let column = parts.next().ok_or_else(|| {
+                    "Invalid JOIN syntax: ON operands must be table.column.".to_string()
+                })?;
+                Ok((table.to_string(), column.to_string()))
+            };
 
-                joins.push(JoinSpec {
-                    target_table,
-                    left_on: (left_side[0].to_string(), left_side[1].to_string()),
-                    right_on: (right_side[0].to_string(), right_side[1].to_string()),
-                });
-            }
+            joins.push(JoinSpec {
+                target_table,
+                left_on: qualified(left_token)?,
+                right_on: qualified(right_token)?,
+            });
         }
 
         // Extract where condition targets
         let mut conditions = Vec::new();
         if let Some(w_idx) = where_idx {
-            let col_part = tokens[w_idx + 1];
-            let operator = tokens[w_idx + 2].to_uppercase();
-            let value = tokens[w_idx + 3].replace("'", "");
+            let invalid_where = || {
+                "Invalid WHERE syntax: expected <column> <operator> <value>.".to_string()
+            };
+            let col_part = tokens.get(w_idx + 1).ok_or_else(invalid_where)?;
+            let operator = tokens
+                .get(w_idx + 2)
+                .ok_or_else(invalid_where)?
+                .to_uppercase();
+            let value = tokens
+                .get(w_idx + 3)
+                .ok_or_else(invalid_where)?
+                .replace("'", "");
 
             if col_part.contains('.') {
                 let chunks: Vec<&str> = col_part.split('.').collect();

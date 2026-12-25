@@ -51,10 +51,10 @@ impl CookieJar {
     pub fn get_signed(&self, name: &str) -> Option<String> {
         let raw_val = self.incoming.get(name)?;
 
-        // Signed cookies follow a "value.signature" protocol format
-        let mut parts = raw_val.splitn(2, '.');
-        let value = parts.next()?;
-        let signature = parts.next()?;
+        // Signed cookies follow a "value.signature" protocol format. The
+        // signature is hex (it never contains '.'), so split at the LAST dot:
+        // values may legitimately contain dots themselves.
+        let (value, signature) = raw_val.rsplit_once('.')?;
 
         // Recompute expected HMAC signature
         if self.verify_signature(value, signature) {

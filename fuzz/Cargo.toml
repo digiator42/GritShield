@@ -19,3 +19,38 @@ path = "fuzz_targets/request_parser.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "jql"
+path = "fuzz_targets/jql.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jwt_verify"
+path = "fuzz_targets/jwt_verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cookie_jar"
+path = "fuzz_targets/cookie_jar.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp_message"
+path = "fuzz_targets/mcp_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp_schema"
+path = "fuzz_targets/mcp_schema.rs"
+test = false
+doc = false
+bench = false
