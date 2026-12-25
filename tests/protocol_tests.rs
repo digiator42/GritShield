@@ -314,3 +314,62 @@ fn test_resolved_content_type_is_used_when_no_header_is_set() {
     let response = Response::new(200, Sanitizer::trust("<h1>hi</h1>"));
     assert!(head_of(&response).contains("Content-Type: text/html"));
 }
+
+fn parse_raw(data: &[u8]) -> Result<Request, String> {
+    use gritshield::deps::tokio::io::AsyncWriteExt;
+    use gritshield::deps::tokio::net::{TcpListener, TcpStream};
+    use gritshield::deps::tokio::runtime::Runtime;
+
+    let owned = data.to_vec();
+    Runtime::new().unwrap().block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = tokio::spawn(async move {
+            let mut s = TcpStream::connect(addr).await.unwrap();
+            s.write_all(&owned).await.unwrap();
+        });
+        let (mut server, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 16 * 1024];
+        let result = Request::parse(&mut server, &mut buf).await;
+        client.await.unwrap();
+        result
+    })
+}
+
+#[test]
+fn test_rejects_content_length_and_transfer_encoding_conflict() {
+    let raw = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\nhello";
+    assert!(parse_raw(raw).is_err());
+}
+
+#[test]
+fn test_rejects_chunked_transfer_encoding() {
+    let raw = b"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
+    assert!(parse_raw(raw).is_err());
+}
+
+#[test]
+fn test_rejects_conflicting_content_lengths() {
+    let raw = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello";
+    assert!(parse_raw(raw).is_err());
+}
+
+#[test]
+fn test_rejects_invalid_content_length() {
+    let raw = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: abc\r\n\r\n";
+    assert!(parse_raw(raw).is_err());
+}
+
+#[test]
+fn test_accepts_valid_content_length() {
+    let raw = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello";
+    let req = parse_raw(raw).unwrap();
+    assert_eq!(req.body, b"hello");
+}
+
+#[test]
+fn test_rejects_huge_content_length() {
+    // Regression: h_end + 4 + content_length overflowed usize in parse().
+    let raw = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 18446744073709551615\r\n\r\nhello";
+    assert!(parse_raw(raw).is_err());
+}

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio::time::{timeout, timeout_at, Instant};
 
 use crate::http::form::{FormData, UploadedFile};
 use crate::security::xss::UntrustedString;
@@ -136,12 +136,73 @@ impl Request {
         }
     }
 
+    /// Validates framing headers before trusting any body bytes.
+    /// Rejects CL+TE conflicts, multiple differing Content-Length values,
+    /// chunked/unsupported Transfer-Encoding, and excessive header counts.
+    fn parse_framing_headers(header_bytes: &[u8], max_lines: usize) -> Result<(usize, bool), String> {
+        let h_str = std::str::from_utf8(header_bytes)
+            .map_err(|_| "Invalid UTF-8 in headers".to_string())?;
+        let mut lines = h_str.lines();
+        let _request_line = lines
+            .next()
+            .ok_or_else(|| "Missing request line".to_string())?;
+
+        let mut content_length: Option<usize> = None;
+        let mut has_transfer_encoding = false;
+        let mut is_expect_continue = false;
+        let mut count = 0usize;
+
+        for line in lines {
+            count += 1;
+            if count > max_lines {
+                return Err("Too many headers".to_string());
+            }
+            let (name, value) = line
+                .split_once(':')
+                .ok_or_else(|| "Malformed header line".to_string())?;
+            let name = name.trim().to_ascii_lowercase();
+            let value = value.trim();
+            match name.as_str() {
+                "content-length" => {
+                    let parsed = value
+                        .parse::<usize>()
+                        .map_err(|_| "Invalid Content-Length".to_string())?;
+                    match content_length {
+                        Some(prev) if prev != parsed => {
+                            return Err("Conflicting Content-Length headers".to_string());
+                        }
+                        _ => content_length = Some(parsed),
+                    }
+                }
+                "transfer-encoding" => has_transfer_encoding = true,
+                "expect" if value.to_ascii_lowercase().contains("100-continue") => {
+                    is_expect_continue = true;
+                }
+                _ => {}
+            }
+        }
+
+        if has_transfer_encoding && content_length.is_some() {
+            return Err("Conflicting Content-Length and Transfer-Encoding headers".to_string());
+        }
+        if has_transfer_encoding {
+            return Err("Transfer-Encoding not supported".to_string());
+        }
+
+        Ok((content_length.unwrap_or(0), is_expect_continue))
+    }
+
     pub async fn parse(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Result<Self, String> {
         const MAX_REQUEST_SIZE: usize = 1024 * 1024;
         const GROWTH_STEP: usize = 64 * 1024;
+        const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+        const READ_TIMEOUT: Duration = Duration::from_secs(10);
+        const MAX_HEADER_LINES: usize = 100;
 
         let mut total_read = 0usize;
         let mut header_end = None;
+        let mut expect_continue_sent = false;
+        let header_deadline = Instant::now() + HEADER_TIMEOUT;
 
         loop {
             if total_read == buffer.len() {
@@ -152,10 +213,18 @@ impl Request {
                 buffer.resize(new_len, 0);
             }
 
-            let n = match timeout(Duration::from_secs(10), stream.read(&mut buffer[total_read..])).await {
-                Ok(Ok(n)) => n,
-                Ok(Err(e)) => return Err(format!("I/O Error: {}", e)),
-                Err(_) => return Err("Request timeout exceeded after 10 seconds".to_string()),
+            let n = if header_end.is_none() {
+                match timeout_at(header_deadline, stream.read(&mut buffer[total_read..])).await {
+                    Ok(Ok(n)) => n,
+                    Ok(Err(e)) => return Err(format!("I/O Error: {}", e)),
+                    Err(_) => return Err("Header read timeout exceeded after 10 seconds".to_string()),
+                }
+            } else {
+                match timeout(READ_TIMEOUT, stream.read(&mut buffer[total_read..])).await {
+                    Ok(Ok(n)) => n,
+                    Ok(Err(e)) => return Err(format!("I/O Error: {}", e)),
+                    Err(_) => return Err("Request timeout exceeded after 10 seconds".to_string()),
+                }
             };
 
             if n == 0 {
@@ -174,41 +243,54 @@ impl Request {
             }
 
             if let Some(h_end) = header_end {
-                let mut content_length = 0usize;
-                let mut is_expect_continue = false;
+                let (content_length, is_expect_continue) =
+                    Self::parse_framing_headers(&buffer[..h_end], MAX_HEADER_LINES)?;
 
-                if let Ok(h_str) = std::str::from_utf8(&buffer[..h_end]) {
-                    for line in h_str.lines().skip(1) {
-                        let line_lower = line.to_ascii_lowercase();
-                        if line_lower.starts_with("content-length:") {
-                            if let Some((_, v)) = line.split_once(':') {
-                                content_length = v.trim().parse().unwrap_or(0);
-                            }
-                        } else if line_lower.starts_with("expect:") && line_lower.contains("100-continue") {
-                            is_expect_continue = true;
-                        }
-                    }
-                }
-
-                // Handle Expect: 100-continue (1C)
-                if is_expect_continue {
+                if is_expect_continue && !expect_continue_sent {
+                    expect_continue_sent = true;
                     let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await;
                 }
 
-                if total_read >= h_end + 4 + content_length {
+                let needed = h_end
+                    .checked_add(4)
+                    .and_then(|start| start.checked_add(content_length))
+                    .ok_or_else(|| "Invalid Content-Length".to_string())?;
+                if total_read >= needed {
                     break;
                 }
             }
         }
 
-        let bytes_read = total_read;
-        let h_end = header_end.ok_or_else(|| "Malformed request".to_string())?;
+        Self::parse_bytes(&buffer[..total_read])
+    }
 
+    /// Pure parser over a complete request buffer (headers + body). Used by the
+    /// socket reader and by fuzzing; performs no I/O and has no timeouts.
+    pub fn parse_bytes(buffer: &[u8]) -> Result<Self, String> {
+        const MAX_REQUEST_SIZE: usize = 1024 * 1024;
+        if buffer.len() > MAX_REQUEST_SIZE {
+            return Err("Request too large".to_string());
+        }
+
+        let h_end = buffer
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .ok_or_else(|| "Malformed request".to_string())?;
+        let (content_length, _) = Self::parse_framing_headers(&buffer[..h_end], 100)?;
+        let body_start = h_end
+            .checked_add(4)
+            .ok_or_else(|| "Invalid Content-Length".to_string())?;
+        let bytes_read = body_start
+            .checked_add(content_length)
+            .ok_or_else(|| "Invalid Content-Length".to_string())?;
+        if buffer.len() < bytes_read {
+            return Err("Incomplete body".to_string());
+        }
         let header_section = std::str::from_utf8(&buffer[..h_end])
             .map_err(|_| "Invalid UTF-8 in headers".to_string())?;
 
-        let body_bytes = if bytes_read > h_end + 4 {
-            buffer[h_end + 4..bytes_read].to_vec()
+        let body_bytes = if bytes_read > body_start {
+            buffer[body_start..bytes_read].to_vec()
         } else {
             Vec::new()
         };

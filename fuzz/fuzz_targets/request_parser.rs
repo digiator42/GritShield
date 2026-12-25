@@ -3,27 +3,10 @@
 use gritshield::http::request::Request;
 use libfuzzer_sys::fuzz_target;
 
-use std::io::Write;
-use std::net::{TcpListener, TcpStream};
-use std::thread;
-
 fuzz_target!(|data: &[u8]| {
-    // Ignore empty inputs
-    if data.is_empty() {
-        return;
-    }
-
-    // Send fuzzed bytes
-    let input = data.to_vec();
-
-    thread::spawn(move || {
-        if let Ok((mut socket, _)) = listener.accept() {
-            let _ = socket.write_all(&input);
-        }
-    });
-
-    // Client side
-    if let Ok(stream) = TcpStream::connect("127.0.0.1:8000") {
-        let _ = Request::parse(&stream);
+    if let Ok(req) = Request::parse_bytes(data) {
+        // Exercise the downstream body parsers on attacker-controlled bytes too.
+        let _ = req.parse_form_body();
+        let _ = req.parse_json_body::<gritshield::deps::serde_json::Value>();
     }
 });

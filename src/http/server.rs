@@ -5,10 +5,11 @@ use std::sync::{
     Arc,
 };
 use tokio::net::TcpListener;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, OwnedSemaphorePermit, Semaphore};
 use tokio::time::{sleep, Duration};
 
 use crate::{
+    core::get_env,
     core::job_queue::{CronScheduler, JobWorkerEngine},
     routing::engine::Router,
 };
@@ -49,8 +50,12 @@ pub async fn ignite(host: &str, port: &str, router: Router) {
     // graceful shutdown broadcaster
     let (shutdown_tx, _) = broadcast::channel::<()>(1);
 
-    // active connection tracker
+    // active connection tracker and concurrency cap
     let active_connections = Arc::new(AtomicUsize::new(0));
+    let max_connections: usize = get_env("GRIT_MAX_CONNECTIONS", "1000")
+        .parse()
+        .unwrap_or(1000);
+    let connection_semaphore = Arc::new(Semaphore::new(max_connections));
 
     loop {
         tokio::select! {
@@ -72,6 +77,11 @@ pub async fn ignite(host: &str, port: &str, router: Router) {
                 match accept_result {
                     // Bind the second element to `peer_addr` instead of throwing it away with `_`
                     Ok((stream, peer_addr)) => {
+                        let permit: OwnedSemaphorePermit =
+                            match connection_semaphore.clone().acquire_owned().await {
+                                Ok(permit) => permit,
+                                Err(_) => break,
+                            };
 
                         active_connections
                             .fetch_add(1, Ordering::SeqCst);
@@ -103,6 +113,7 @@ pub async fn ignite(host: &str, port: &str, router: Router) {
                                 }
                             }
 
+                            drop(permit);
                             active_connections.fetch_sub(
                                 1,
                                 Ordering::SeqCst
