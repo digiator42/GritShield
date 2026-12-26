@@ -351,7 +351,7 @@ mod tests {
 
     fn ctx_with_role(role: &str) -> RequestContext {
         let mut ctx = RequestContext::new();
-        ctx.role_inheritance = Arc::new(
+        ctx.infra_mut().role_inheritance = Arc::new(
             [(role.to_string(), vec!["Sub".to_string()])]
                 .into_iter()
                 .collect(),

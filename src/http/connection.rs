@@ -6,7 +6,7 @@ use crate::{
     },
     middleware::MiddlewareResult,
     routing::{
-        engine::{RequestContext, Router, RoutingResult},
+        engine::{infra::Infra, RequestContext, Router, RoutingResult},
         websocket::{has_ws_route, match_ws_route, SUPPORTED_WS_VERSION},
     },
     security::{
@@ -145,19 +145,22 @@ pub async fn handle_connection(mut stream: TcpStream, peer_addr: SocketAddr, rou
                     req.headers.keys().map(|k| k.to_lowercase()).collect();
 
                 let mut ctx = RequestContext {
-                    container: router.container.clone(),
-                    wire_components: router.wire_components.clone(),
+                    infra: Arc::new(Infra {
+                        container: router.container.clone(),
+                        wire_components: router.wire_components.clone(),
+                        telemetry: router.telemetry.clone(),
+                        event_bus: router.event_bus.clone(),
+                        job_queue: router.job_queue.clone(),
+                        db: router.db.clone(),
+                        role_inheritance: router.role_inheritance.clone(),
+                    }),
                     params,
-                    telemetry: router.telemetry.clone(),
-                    event_bus: router.event_bus.clone(),
-                    job_queue: router.job_queue.clone(),
                     headers: req.headers.clone(),
                     peer_addr,
                     claims: None,
                     query: req.query.clone(),
                     session: None,
                     form,
-                    db: router.db.clone(),
                     raw_body: req.body.clone(),
                     content_type: req
                         .header("content-type")
@@ -165,7 +168,6 @@ pub async fn handle_connection(mut stream: TcpStream, peer_addr: SocketAddr, rou
                     req,
                     cookies: jar.clone(),
                     start_time,
-                    role_inheritance: router.role_inheritance.clone(),
                 };
 
                 let (ran, middleware_result) = router.run_middlewares_counted(&mut ctx).await;

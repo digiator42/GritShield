@@ -1,18 +1,15 @@
-use crate::core::event_bus::EventBus;
-use crate::core::job_queue::{JobStorage, MemoryJobQueue};
 use crate::http::form::FormData;
 use crate::http::request::Request;
 use crate::http::response::Cookie;
+use crate::routing::engine::infra::Infra;
 use crate::routing::engine::ShieldResult;
 use crate::security::cookies::CookieJar;
 use crate::security::errors::ShieldError;
 use crate::security::jwt::Claims;
 use crate::security::sanitizer::GritSanitizable;
 use crate::security::session::{Session, SessionStore};
-use crate::security::telemetry::SystemTelemetry;
 use crate::security::xss::UntrustedString;
 use crate::{debug, error, trace, warn};
-use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -20,14 +17,12 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 pub struct RequestContext {
-    #[doc(hidden)]
-    pub container: Option<Arc<dyn std::any::Any + Send + Sync>>,
-    #[doc(hidden)]
-    pub wire_components: Arc<HashMap<std::any::TypeId, Arc<dyn std::any::Any + Send + Sync>>>,
+    /// App-scoped infrastructure (DI containers, db, event bus, job queue,
+    /// telemetry, role inheritance), shared across requests. Dereferenced
+    /// by this struct, so `ctx.db` / `ctx.resolve::<…>()` keep working;
+    /// handlers may also take `Infra` directly instead of the full context.
+    pub infra: Arc<Infra>,
     pub req: Request,
-    pub telemetry: SystemTelemetry,
-    pub event_bus: Arc<EventBus>,
-    pub job_queue: Arc<dyn JobStorage>,
     pub params: HashMap<String, UntrustedString>, // Dynamic route path params (e.g. /users/:id)
     pub peer_addr: SocketAddr,
     pub headers: HashMap<String, Vec<String>>,    // Multi-value headers
@@ -35,17 +30,16 @@ pub struct RequestContext {
     pub query: HashMap<String, Vec<UntrustedString>>, // Multi-value query params
     pub session: Option<Arc<Mutex<Session>>>,
     pub form: FormData,
-    pub db: Option<Arc<DatabaseConnection>>,
     pub raw_body: Vec<u8>,
     pub content_type: Option<String>,
     pub cookies: Arc<Mutex<CookieJar>>,
     pub start_time: std::time::Instant,
-    pub role_inheritance: Arc<HashMap<String, Vec<String>>>,
 }
 
 impl std::fmt::Debug for RequestContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RequestContext")
+            .field("infra", &self.infra)
             .field("req", &self.req)
             .field("params", &self.params)
             .field("peer_addr", &self.peer_addr)
@@ -55,56 +49,30 @@ impl std::fmt::Debug for RequestContext {
     }
 }
 
+/// `RequestContext` derefs to its `Infra`: `ctx.db`, `ctx.telemetry`,
+/// `ctx.resolve_strict::<…>()` etc. resolve through the shared
+/// infrastructure exactly as before the split. (Container resolution
+/// methods live on `Infra`.)
+impl std::ops::Deref for RequestContext {
+    type Target = Infra;
+
+    fn deref(&self) -> &Infra {
+        &self.infra
+    }
+}
+
 impl RequestContext {
-    /// Resolves `T` from the typed container attached to the router, with the
-    /// `C: HasComponent<T>` bound checked at compile time.
-    pub fn resolve_strict<C, T>(&self) -> Arc<T>
-    where
-        C: crate::core::ioc::StrictContainer + crate::core::ioc::HasComponent<T> + Send + Sync + 'static,
-        T: Send + Sync + 'static,
-    {
-        let raw = self.container.as_ref().expect(
-            "Router has no container; use Router::with_container(Arc::new(container))",
-        );
-        let typed = raw.downcast_ref::<C>().unwrap_or_else(|| {
-            panic!(
-                "Container type mismatch: route expected '{}', but Router holds a different container type",
-                std::any::type_name::<C>()
-            )
-        });
-        <C as crate::core::ioc::HasComponent<T>>::get_component(typed)
-    }
-
-    /// Borrows the typed container attached to the router for `Type::wire(&C)`.
-    pub fn container<C>(&self) -> &C
-    where
-        C: crate::core::ioc::StrictContainer + Send + Sync + 'static,
-    {
-        self.container
-            .as_ref()
-            .expect("Router has no container; use Router::with_container(Arc::new(container))")
-            .downcast_ref::<C>()
-            .expect("Container type mismatch in Router")
-    }
-
-    /// Resolves a component registered on the router's container by a
-    /// keyword-less route, without naming the container type.
-    pub fn wire_resolve<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
-        self.wire_components
-            .get(&std::any::TypeId::of::<T>())
-            .cloned()?
-            .downcast::<T>()
-            .ok()
+    /// Mutable access to the shared infrastructure, cloning the `Arc` first
+    /// if it is currently shared (`Arc::make_mut`). Prefer building the
+    /// desired `Infra` up front (router/test setup) over mutating per request.
+    pub fn infra_mut(&mut self) -> &mut Infra {
+        Arc::make_mut(&mut self.infra)
     }
 
     pub fn new() -> Self {
         Self {
-            container: None,
-            wire_components: Arc::new(HashMap::new()),
+            infra: Arc::new(Infra::default()),
             req: Request::new(),
-            telemetry: SystemTelemetry::new(),
-            event_bus: Arc::new(EventBus::init()),
-            job_queue: Arc::new(MemoryJobQueue::new()),
             params: HashMap::new(),
             peer_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 8080),
             headers: HashMap::new(),
@@ -112,12 +80,10 @@ impl RequestContext {
             query: HashMap::new(),
             session: None,
             form: FormData::new(),
-            db: None,
             raw_body: Vec::new(),
             content_type: None,
             cookies: Arc::new(Mutex::new(CookieJar::new(None, String::new()))),
             start_time: std::time::Instant::now(),
-            role_inheritance: Arc::new(HashMap::new()),
         }
     }
 

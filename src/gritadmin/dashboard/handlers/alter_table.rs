@@ -68,7 +68,12 @@ pub async fn alter_table_add_column_handler(ctx: RequestContext) -> Response {
         return error_response("Column name input parameter field cannot be empty.");
     }
 
-    match handle_append_table_column(&ctx.db.unwrap().as_ref(), &table_slug, &col_name, &col_type)
+    match handle_append_table_column(
+        ctx.db.as_deref().expect("Database connection not mounted"),
+        &table_slug,
+        &col_name,
+        &col_type,
+    )
         .await
     {
         Ok(success_msg) => {

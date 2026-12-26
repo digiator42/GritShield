@@ -98,6 +98,22 @@ fn compile_time_resolution(
     (quote! { #check #binding }, invocation)
 }
 
+/// `Infra` / `Arc<Infra>` handler parameters are satisfied from the
+/// request context's shared infrastructure directly — no DI-container
+/// lookup (and no `DependencyEdge`). The binding statement is emitted
+/// before the handler call, so `(ctx, infra)` works even though `ctx`
+/// is moved into the call.
+fn infra_resolution(arg_name: &Ident, arg_type: &Type) -> Option<TokenStream> {
+    let ty_str = quote! { #arg_type }.to_string().replace(' ', "");
+    if ty_str == "Arc<Infra>" || ty_str.ends_with("::Arc<Infra>") {
+        Some(quote! { let #arg_name = ctx.infra.clone(); })
+    } else if ty_str == "Infra" || ty_str.ends_with("::Infra") {
+        Some(quote! { let #arg_name = (*ctx.infra).clone(); })
+    } else {
+        None
+    }
+}
+
 fn unified_resolution(
     arg_name: &Ident,
     arg_type: &Type,
@@ -248,6 +264,12 @@ pub fn expand_http_method(
             if let syn::Pat::Ident(pat_ident) = &*pat_type.pat {
                 let arg_name = &pat_ident.ident;
                 let arg_type = &pat_type.ty;
+
+                if let Some(resolution) = infra_resolution(arg_name, arg_type) {
+                    dependency_resolutions.push(resolution);
+                    invocation_args.push(quote! { #arg_name });
+                    continue;
+                }
 
                 if let Some(container_ty) = &route_container {
                     let (resolution, invocation) =
@@ -495,6 +517,12 @@ pub fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<TokenSt
 
                         if type_str.contains("RequestContext") {
                             dispatch_args.push(quote! { ctx });
+                            continue;
+                        }
+
+                        if let Some(resolution) = infra_resolution(arg_name, arg_type) {
+                            dispatch_checks.push(resolution);
+                            dispatch_args.push(quote! { #arg_name });
                             continue;
                         }
 

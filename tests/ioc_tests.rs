@@ -128,8 +128,8 @@ fn test_wire_container_components_and_marker() {
     assert!(router.wire_components.len() == 1);
 
     let mut ctx = RequestContext::new();
-    ctx.container = router.container.clone();
-    ctx.wire_components = router.wire_components.clone();
+    ctx.infra_mut().container = router.container.clone();
+    ctx.infra_mut().wire_components = router.wire_components.clone();
 
     let db = ctx.resolve_strict::<GlobalTestContainer, MockDatabase>();
     assert_eq!(db.url, "wired");
@@ -195,8 +195,8 @@ fn test_wire_from_ctx_uses_router_then_context() {
     let router = Router::with_container(container);
 
     let mut ctx = RequestContext::new();
-    ctx.container = router.container.clone();
-    ctx.wire_components = router.wire_components.clone();
+    ctx.infra_mut().container = router.container.clone();
+    ctx.infra_mut().wire_components = router.wire_components.clone();
 
     let wired = CtxWiredController::wire_from_ctx(&ctx);
     assert_eq!(wired.db.url, "router");
