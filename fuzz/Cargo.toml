@@ -54,3 +54,24 @@ path = "fuzz_targets/mcp_schema.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "router_differential"
+path = "fuzz_targets/router_differential.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "response_headers"
+path = "fuzz_targets/response_headers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "path_canon"
+path = "fuzz_targets/path_canon.rs"
+test = false
+doc = false
+bench = false

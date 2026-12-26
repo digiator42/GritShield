@@ -30,14 +30,16 @@ async fn get_user_post(ctx: RequestContext) -> String {
 }
 ```
 
-## Wildcard/Catch-All `*param`
+## Catch-All `**`
 
-Capture multiple path segments:
+Match zero or more trailing segments. The remainder is captured for
+you — read it back with `ctx.catch_all()` (or `ctx.catch_all_segments()`
+for the individual segments):
 
 ```rust
-#[get("/docs/:*path")]
+#[get("/docs/**")]
 async fn documentation(ctx: RequestContext) -> String {
-    let path = ctx.params.get("*path").unwrap().as_str();
+    let path = ctx.catch_all().unwrap_or("");
     format!("Documentation path: {}", path)
 }
 ```
@@ -55,7 +57,7 @@ Place your handlers in `src/pages/`:
 
 - `src/pages/index.rs` → route `/`
 - `src/pages/users/[id].rs` → route `/users/:id`
-- `src/pages/api/[..path].rs` → route `/api/**` (catch‑all)
+- `src/pages/api/[..path].rs` (or `[...path].rs`) → route `/api/**` (catch‑all)
 
 Inside the file, use the `register_page!` macro:
 

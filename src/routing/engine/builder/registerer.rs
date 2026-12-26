@@ -49,8 +49,26 @@ impl Router {
         let mut current = &mut self.root;
         let mut param_names = Vec::new();
 
-        for segment in segments {
-            if segment.starts_with(':') {
+        for (index, segment) in segments.iter().enumerate() {
+            let segment = *segment;
+            let is_last = index + 1 == segments.len();
+            if segment.starts_with(":*") && (segment != ":*" || !is_last) {
+                panic!(
+                    "Invalid route segment {segment:?} in path {path:?}: ':*name' is not supported; \
+                     use '/**' for a catch-all or ':name' for a single-segment parameter"
+                );
+            }
+            if is_last && (segment == "**" || segment == ":*") {
+                // Trailing catch-all, mirroring PathPattern: matches zero or
+                // more remaining segments. The remainder is captured under
+                // CATCH_ALL_PARAM ("*") — see RequestContext::catch_all().
+                // (Bare ":*" is the historical alias; ":*name" is rejected
+                // above.)
+                let node = current.children.entry("**".to_string()).or_default();
+                node.catch_all = true;
+                param_names.push("*".to_string());
+                current = node;
+            } else if segment.starts_with(':') {
                 // Collect the exact parameter name declared in this route's path macro
                 let clean_param = segment.trim_start_matches(':').to_string();
                 param_names.push(clean_param);

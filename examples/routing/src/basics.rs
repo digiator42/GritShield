@@ -15,6 +15,8 @@ pub async fn home() -> Response {
                 "/api/users/profile",
                 "/api/items",
                 "/api/search?q=rust&tag=a&tag=b",
+                "/static/hello.txt",
+                "/static/nested/deep.txt",
             ]
         }),
     )
@@ -129,15 +131,23 @@ impl ItemController {
     }
 }
 
-// `*path` is a parameter name, not a multi-segment catch-all.
-#[get("/static/:*path")]
-pub async fn wildcard_trap(ctx: RequestContext) -> Response {
-    Response::json(
-        HttpStatus::Ok,
-        &json!({
-            "captured": ctx.param("*path"),
-            "segments_matched": 1,
-            "note": "this is a single-segment parameter, not a catch-all",
-        }),
-    )
+// Trailing `**` is the catch-all: zero or more segments. The remainder is
+// captured for you — read it back with `ctx.catch_all()` (no manual
+// prefix-stripping). Files live under ./static/ relative to where the
+// example is run from.
+#[get("/static/**")]
+pub async fn wildcard_catch_all(ctx: RequestContext) -> Response {
+    match ctx.catch_all() {
+        Some(rest) if !rest.is_empty() => {
+            Response::static_file(&format!("static/{rest}"))
+        }
+        _ => Response::json(
+            HttpStatus::Ok,
+            &json!({
+                "captured": ctx.catch_all(),
+                "segments_matched": ctx.catch_all_segments().len(),
+                "note": "catch-all: try /static/hello.txt or /static/nested/deep.txt",
+            }),
+        ),
+    }
 }

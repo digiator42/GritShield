@@ -150,6 +150,22 @@ impl RequestContext {
         self.params.get(key).map(|s| s.as_str())
     }
 
+    /// The remainder captured by a trailing catch-all route (`/**` or `:*`):
+    pub fn catch_all(&self) -> Option<&str> {
+        self.params
+            .get(crate::routing::engine::CATCH_ALL_PARAM)
+            .map(|s| s.as_str())
+    }
+
+    /// [`catch_all`](Self::catch_all) split into segments: `"/a/b"` remainder
+    /// `"a/b"` → `["a", "b"]`; an empty remainder (or no catch-all) → `[]`.
+    pub fn catch_all_segments(&self) -> Vec<&str> {
+        match self.catch_all() {
+            Some(rest) if !rest.is_empty() => rest.split('/').collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Safely resolves the true client IP address while mitigating IP Spoofing risks
     pub fn resolve_client_ip(&self) -> String {
         // Look for X-Forwarded-For (injected by downstream edge networks/proxies)

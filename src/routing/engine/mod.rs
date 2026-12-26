@@ -7,5 +7,5 @@ pub mod router;
 // Re-exports
 pub use context::RequestContext;
 pub use handler::{BoxedResponse, Handler, IntoHandler, IntoResponse, ShieldResult};
-pub use route::{AutoRoute, Node};
+pub use route::{AutoRoute, Node, CATCH_ALL_PARAM};
 pub use router::{Router, RoutingResult};

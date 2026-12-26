@@ -16,6 +16,37 @@ fn method_color(method: &str) -> colored::ColoredString {
     }
 }
 
+/// Converts a page file's relative path (extension already stripped) into a
+/// route pattern:
+/// - `index` / `…/index` → the directory itself
+/// - `[name]` segment → `:name` single-segment parameter
+/// - `[..name]` / `[...name]` segment → `**` trailing catch-all (matches
+///   zero or more segments, captures nothing — handlers derive the
+///   remainder from the request path)
+/// - leading `_name` segment → `:name` parameter (legacy convention)
+fn file_route_url(relative_str: &str) -> String {
+    let url_route = if relative_str == "index" {
+        "/".to_string()
+    } else if let Some(dir) = relative_str.strip_suffix("/index") {
+        format!("/{dir}")
+    } else {
+        format!("/{relative_str}")
+    };
+
+    url_route
+        .split('/')
+        .map(|segment| {
+            if segment.starts_with("[..") {
+                "**".to_string()
+            } else if let Some(rest) = segment.strip_prefix('_') {
+                format!(":{rest}")
+            } else {
+                segment.replace('[', ":").replace(']', "")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
 
 impl Router {
 
@@ -58,23 +89,7 @@ impl Router {
         let relative = file_path.strip_prefix(base_dir).unwrap().with_extension("");
         let relative_str = relative.to_string_lossy().replace("\\", "/");
 
-        let mut url_route = if relative_str == "index" {
-            "/".to_string()
-        } else if relative_str.ends_with("/index") {
-            format!("/{}", relative_str.trim_end_matches("/index"))
-        } else {
-            format!("/{}", relative_str)
-        };
-
-        if url_route.contains('[') && url_route.contains(']') {
-            url_route = url_route
-                .replace("[..", ":*")
-                .replace("[", ":*")
-                .replace("]", "");
-        }
-        if url_route.contains('_') {
-            url_route = url_route.replace("_", ":*");
-        }
+        let url_route = file_route_url(&relative_str);
 
         if let Ok(registry) = FILE_ROUTING_REGISTRY.lock() {
             if let Some(registered) = registry.get(&file_key) {
@@ -98,4 +113,35 @@ impl Router {
         }
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_route_url;
+
+    #[test]
+    fn index_files_map_to_directory() {
+        assert_eq!(file_route_url("index"), "/");
+        assert_eq!(file_route_url("blog/index"), "/blog");
+    }
+
+    #[test]
+    fn bracket_params_become_named_params() {
+        assert_eq!(file_route_url("users/[id]"), "/users/:id");
+        assert_eq!(
+            file_route_url("users/[id]/posts/[pid]"),
+            "/users/:id/posts/:pid"
+        );
+    }
+
+    #[test]
+    fn dotdot_brackets_become_catch_all() {
+        assert_eq!(file_route_url("api/[..path]"), "/api/**");
+        assert_eq!(file_route_url("docs/[...slug]"), "/docs/**");
+    }
+
+    #[test]
+    fn leading_underscore_becomes_param() {
+        assert_eq!(file_route_url("users/_id"), "/users/:id");
+    }
 }

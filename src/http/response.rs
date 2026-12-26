@@ -284,6 +284,20 @@ pub struct Response {
     pub body: ResponseBody,
 }
 
+/// A header name/value containing CR or LF would split the response head and
+/// inject attacker-controlled headers. Such components are dropped at emit
+/// time (the fields are `pub`, so constructor checks alone cannot cover
+/// direct construction).
+fn is_safe_header_component(s: &str) -> bool {
+    !s.contains('\r') && !s.contains('\n')
+}
+
+/// Cookie components additionally may not contain `;`, which would let a
+/// value smuggle in extra `Set-Cookie` attributes (e.g. `Domain=`).
+fn is_safe_cookie_component(s: &str) -> bool {
+    is_safe_header_component(s) && !s.contains(';')
+}
+
 impl Response {
     pub fn new(status: u16, body: SafeHtml) -> Self {
         Response {
@@ -379,6 +393,9 @@ impl Response {
             {
                 continue;
             }
+            if !is_safe_header_component(key) || !is_safe_header_component(value) {
+                continue;
+            }
 
             let _ = write!(raw, "{}: {}\r\n", key, value);
         }
@@ -389,6 +406,12 @@ impl Response {
                 SameSite::Lax => "Lax",
                 SameSite::None => "None",
             };
+
+            if !is_safe_cookie_component(&cookie.name)
+                || !is_safe_cookie_component(&cookie.value)
+            {
+                continue;
+            }
 
             let _ = write!(
                 raw,
@@ -430,6 +453,9 @@ impl Response {
             {
                 continue;
             }
+            if !is_safe_header_component(key) || !is_safe_header_component(value) {
+                continue;
+            }
             let _ = write!(raw, "{}: {}\r\n", key, value);
         }
 
@@ -439,6 +465,12 @@ impl Response {
                 SameSite::Lax => "Lax",
                 SameSite::None => "None",
             };
+            if !is_safe_cookie_component(&cookie.name)
+                || !is_safe_cookie_component(&cookie.value)
+            {
+                continue;
+            }
+
             let _ = write!(
                 raw,
                 "Set-Cookie: {}={}; Max-Age={}; SameSite={}; Path=/",
@@ -550,7 +582,8 @@ impl Response {
             body: ResponseBody::Html(Sanitizer::trust(
                 format!(
                     "Redirecting to <a href=\"{}\">{}</a>...",
-                    location, location
+                    Sanitizer::encode(location),
+                    Sanitizer::encode(location)
                 )
                 .as_str(),
             )),
@@ -575,7 +608,8 @@ impl Response {
             body: ResponseBody::Html(Sanitizer::trust(
                 format!(
                     "Redirecting to <a href=\"{}\">{}</a>...",
-                    location, location
+                    Sanitizer::encode(location),
+                    Sanitizer::encode(location)
                 )
                 .as_str(),
             )),

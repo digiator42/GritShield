@@ -68,6 +68,12 @@ impl TemplateEngine {
         let is_production = get_env("SHIELD_ENV", "development") == "production";
         let normalized_key = template_name.replace("\\", "/").to_lowercase();
 
+        // A `..` segment would escape the template root when the name is
+        // resolved against disk in development mode below.
+        if normalized_key.split('/').any(|segment| segment == "..") {
+            return format!("<h1>Template '{}' Not Found</h1>", normalized_key);
+        }
+
         if is_production {
             if let Ok(cache) = TEMPLATE_CACHE.lock() {
                 if let Some(cached_html) = cache.get(&normalized_key) {

@@ -8,11 +8,11 @@ mod pages {
 }
 mod root;
 
-#[get("/static/:*path")]
+#[get("/static/**")]
 async fn static_assets(ctx: RequestContext) -> Response {
-    let path = ctx.params.get("*path").unwrap().as_str();
+    let path = ctx.catch_all().unwrap_or("");
 
-    Response::static_file(&format!("/static/{}", path).as_str())
+    Response::static_file(&format!("static/{}", path).as_str())
 }
 
 #[tokio::main]

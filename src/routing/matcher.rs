@@ -27,7 +27,10 @@ enum Segment {
 ///
 /// A trailing `:*` is accepted as an alias for `**`, matching the historical
 /// `AuthMiddleware` public-path syntax. `**` anywhere other than the last
-/// segment is treated as a literal.
+/// segment is treated as a literal. `:*name` (e.g. `:*path`) is rejected:
+/// it used to mean a parameter literally named `*name`, which was confusing
+/// next to `**`. Use `/**` for a catch-all (derive the remainder from the
+/// request path in the handler) or `:name` for a single-segment parameter.
 #[derive(Debug, Clone)]
 pub struct PathPattern {
     raw: String,
@@ -48,7 +51,13 @@ impl PathPattern {
             .iter()
             .enumerate()
             .map(|(index, segment)| {
-                if index == last_index && (*segment == "**" || segment.starts_with(":*")) {
+                if segment.starts_with(":*") && (*segment != ":*" || index != last_index) {
+                    panic!(
+                        "Invalid path pattern segment {segment:?}: ':*name' is not supported; \
+                         use '/**' for a catch-all or ':name' for a single-segment parameter"
+                    );
+                }
+                if index == last_index && (*segment == "**" || *segment == ":*") {
                     Segment::CatchAll
                 } else if *segment == "*" {
                     Segment::Wildcard

@@ -37,7 +37,7 @@ serde_json = "1.0"
 uuid = { version = "1.0", features = ["v4"] }
 pulldown-cmark = "0.9"
 maud = "0.25"
-# The macro crate lives in-tree; `version` is retained so publishing still works.
+# The macro crate lives in-tree
 gritshield_macros = { version = "0.3.2", path = "src/gritshield_macros" }
 inventory = "0.3"
 notify = "4.0"

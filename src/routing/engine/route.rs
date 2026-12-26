@@ -25,6 +25,12 @@ pub struct AutoRoute {
 // Tell the compiler to create a tracking registry for AutoRoute elements
 inventory::collect!(AutoRoute);
 
+/// Param name under which a trailing catch-all (`/**` / `:*`) route exposes
+/// the unmatched remainder (segments after the prefix, joined with `/`;
+/// `""` when the catch-all matched zero segments). Read it via
+/// `RequestContext::catch_all()` instead of reaching into `params`.
+pub const CATCH_ALL_PARAM: &str = "*";
+
 // A unified tracking entry for execution RBAC and security parameters
 pub struct RouteTarget {
     pub handler: Box<dyn IntoHandler>,
@@ -39,6 +45,7 @@ impl Default for Node {
             is_end: true,
             methods: HashMap::new(),
             parameter_name: None,
+            catch_all: false,
         }
     }
 }
@@ -48,6 +55,9 @@ pub struct Node {
     pub is_end: bool,
     pub methods: HashMap<HttpMethod, RouteTarget>,
     pub parameter_name: Option<String>,
+    /// Terminal `**` / `:*` node: matches zero or more remaining segments,
+    /// mirroring `PathPattern`'s catch-all semantics.
+    pub catch_all: bool,
 }
 
 impl Node {
@@ -57,6 +67,7 @@ impl Node {
             is_end: false,
             methods: HashMap::new(),
             parameter_name: None,
+            catch_all: false,
         }
     }
 
